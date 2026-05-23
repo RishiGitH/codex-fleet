@@ -10,6 +10,7 @@ from typing import TypedDict
 from uuid import uuid4
 
 from codex_fleet.config import FleetConfig
+from codex_fleet.git_refs import default_target_branch, resolve_target_branch
 from codex_fleet.models import ProposedTask, RunRecord, RunStatus, WorkItem, WorkItemState
 from codex_fleet.project_registry import normalize_codex_settings
 from codex_fleet.proof_pack import best_proof_run, build_parent_proof_settings
@@ -757,11 +758,10 @@ class Orchestrator:
             or settings.get("branch")
             or f"codex-fleet/{safe_identifier}"
         ).strip()
-        target_branch = str(
-            (workspace.target_branch if workspace is not None else "")
-            or settings.get("target_branch")
-            or _default_target_branch(self.config.repo)
-        ).strip()
+        target_branch = resolve_target_branch(
+            self.config.repo,
+            (workspace.target_branch if workspace is not None else "") or settings.get("target_branch"),
+        )
         return {
             "root_item_id": root_item_id,
             "safe_identifier": safe_identifier,
@@ -1644,18 +1644,7 @@ def _normalize_workflow_mode(value: str) -> str:
 
 
 def _default_target_branch(repo: Path) -> str:
-    for branch in ("main", "master"):
-        result = subprocess.run(
-            ["git", "rev-parse", "--verify", "--quiet", branch],
-            cwd=repo,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-        if result.returncode == 0:
-            return branch
-    current = subprocess.run(["git", "branch", "--show-current"], cwd=repo, text=True, capture_output=True, check=False)
-    return current.stdout.strip() or "main"
+    return default_target_branch(repo)
 
 
 def _parent_event_run_id(parent_item_id: str) -> str:
