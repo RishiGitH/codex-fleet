@@ -1,14 +1,32 @@
-# codex-fleet
+<p align="center">
+  <img src="assets/brand/codex-fleet-logo.svg" alt="Codex Fleet logo" width="96">
+</p>
 
-**Local control plane for Codex agent fleets.**
+<h1 align="center">codex-fleet</h1>
 
-codex-fleet is a local-first project for running Codex work from a tracker board. It combines a branded local Plane experience, a loopback codex-fleet API, a Symphony-style orchestration loop, isolated git worktrees, direct Codex CLI execution, a preserved Codex App Server runner boundary, and a repo-hardening doctor.
+<p align="center">
+  Local control plane for Codex agent fleets.
+</p>
 
-The goal is simple: one command should give a developer a local agent workflow for a repo.
+<p align="center">
+  <a href="https://github.com/RishiGitH/codex-fleet/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/RishiGitH/codex-fleet/ci.yml?branch=main"></a>
+  <a href="LICENSE.md"><img alt="License" src="https://img.shields.io/badge/license-source--available-blue"></a>
+  <a href="pyproject.toml"><img alt="Python" src="https://img.shields.io/badge/python-3.11%2B-3776AB"></a>
+  <a href="package.json"><img alt="Node" src="https://img.shields.io/badge/node-18%2B-5FA04E"></a>
+</p>
 
-## One-command demo
+Codex Fleet gives a repo a local issue-board workflow for agentic coding. You
+create a work item, Codex Fleet runs Codex agents in isolated git workspaces,
+posts proof back to the board, and waits for a human to move the root task to
+`Merge`.
 
-Use the repo directly:
+The core loop is intentionally small:
+
+```text
+Plane work item -> Codex agent run -> browser/CLI proof -> Needs Human Input -> Merge
+```
+
+## Quickstart
 
 ```bash
 git clone https://github.com/RishiGitH/codex-fleet.git
@@ -16,146 +34,114 @@ cd codex-fleet
 make up
 ```
 
-Or use the package-style launcher from any project directory:
+Or launch it from another repo:
 
 ```bash
 npx github:RishiGitH/codex-fleet up
 ```
 
-The installed command is `codex-fleet`; no shell alias is required. The Node launcher creates a project-local tool venv under `.codex-fleet/tooling/` and runs codex-fleet with the current directory as the target repo. The Python fallback is `python -m codex_fleet`.
+The first run starts a local self-hosted Plane stack when possible, installs the
+branded Codex Fleet Plane UI, starts the loopback Codex Fleet API, and opens the
+browser. Real agent runs require the local `codex` CLI to be installed and logged
+in.
 
-The first run tries to start official self-hosted Plane locally when the repo
-has no `.codex-fleet.yml` yet. codex-fleet then creates or reuses a local
-single-user Plane workspace/project/API token through Plane's own Docker API
-container, writes `.codex-fleet.yml`, installs the branded Plane frontend, and
-runs the codex-fleet daemon. If Docker or Plane cannot start, it falls back to
-the branded fork onboarding preview. The local Plane path requires no Plane
-Cloud, hosted Plane, GitHub token, email, or manually copied Plane API key.
-Real Codex runs require the local `codex` CLI to be installed and logged in.
+If something is missing, run:
 
-If the branded Plane web build is missing, codex-fleet clones the pinned Plane source, applies `patches/plane-codex-fleet.patch`, and builds the local web client. That preparation needs `git`, `pnpm`, and network access the first time.
+```bash
+python -m codex_fleet doctor --repo .
+```
 
-When `.codex-fleet.yml` is already configured for local self-hosted Plane,
-`codex-fleet up` starts Plane if needed and installs the branded
-codex-fleet frontend into the running local Plane web container. For long-running
-runs it also starts the loopback codex-fleet API so the Plane UI run controls
-can dispatch/status runs without a separate command. The command keeps a stock
-static-file backup under `.codex-fleet/plane-selfhost/` so maintainers can
-restore the original Plane web UI with `codex-fleet plane-frontend restore
---repo .`. Use `--stock-plane` only when debugging upstream Plane without
-codex-fleet UI customizations.
+## What You Get
 
-## Local product architecture
+- A local Plane board branded for Codex Fleet.
+- Root tasks that own branch/worktree state.
+- Agent child tasks for planning, implementation, and review.
+- Browser proof with preview, screenshots, and Playwright video when a runnable
+  target is detected.
+- A human approval state before merge or delivery.
+- Local-first defaults: no cloud dependency, no deploy by default, no hidden shell
+  execution from the UI.
 
-The target local runtime has three services:
+## Install Options
 
-- `codex-fleet-api`: loopback-only API for onboarding, projects, harness actions, runs, and status.
+| Path | Use when |
+| --- | --- |
+| `make up` | You cloned the repo and want the full local dev experience. |
+| `npx github:RishiGitH/codex-fleet up` | You want the launcher to create a tool venv inside your target repo. |
+| `pipx install ...` / `uv tool install ...` | Future packaged releases after the source-available package metadata is verified. |
+
+See [docs/install.md](docs/install.md) for prerequisites and troubleshooting.
+
+## Documentation
+
+- [Quickstart](docs/quickstart.md)
+- [Install](docs/install.md)
+- [Concepts](docs/concepts.md)
+- [Workflow](docs/workflow.md)
+- [Configuration](docs/configuration.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Development](docs/development.md)
+- [Releasing](docs/releasing.md)
+- [Public launch checklist](docs/public-launch-checklist.md)
+- [Security](docs/security.md)
+- [License boundary](docs/license-boundary.md)
+
+## Architecture
+
+Codex Fleet runs three local surfaces:
+
+- `codex-fleet-api`: loopback-only API for project setup, run controls, artifacts,
+  and daemon state.
 - `plane-api`: local Plane API and data.
-- `plane-web`: branded codex-fleet Plane UI fork.
+- `plane-web`: shallow branded Plane fork with Codex Fleet controls.
 
-Plane web requests structured actions from codex-fleet. codex-fleet creates worktrees, runs Codex, writes comments, and moves work items to Human Review or Rework.
+Plane never shells out directly. It calls the local Codex Fleet API; the daemon
+owns worktrees, Codex execution, comments, and deterministic state transitions.
 
-The detailed product design, fork boundary, runner strategy, harness flow, and completion audit checklist live in [`docs/product-design.md`](docs/product-design.md).
+More detail lives in [docs/architecture.md](docs/architecture.md) and
+[docs/plane-fork.md](docs/plane-fork.md).
 
-## Local Plane setup
-
-```bash
-make plane-up
-```
-
-This wraps Plane's official self-host installer instead of asking users to manually bring Plane Cloud credentials. After Plane is installed and running, configure codex-fleet automatically:
+## Development
 
 ```bash
-codex-fleet plane-local-bootstrap --repo .
-codex-fleet plane-bootstrap --repo .
-codex-fleet up --repo .
-```
-
-The manual path remains available if you want to point at an existing Plane workspace, project, and API key:
-
-```bash
-PLANE_WORKSPACE_SLUG="your-workspace" PLANE_PROJECT_ID="your-project-id" PLANE_API_KEY="your-local-plane-key" \
-  codex-fleet plane-configure --repo .
-codex-fleet plane-bootstrap --repo .
-codex-fleet up --repo .
-```
-
-For an internal no-Codex smoke run, use `make demo` or pass `--fake` explicitly.
-
-## Current status
-
-The repo now has a runnable local MVP foundation:
-
-- Python package and CLI.
-- Local repo doctor.
-- Harness planner and writer.
-- Memory tracker for smoke tests.
-- Plane REST adapter with state-name resolution.
-- Plane readiness and workflow state bootstrap helpers.
-- Worktree manager.
-- Internal fake runner for deterministic smoke tests.
-- Direct Codex CLI runner, plus Codex App Server JSON-RPC runner boundary when configured.
-- SQLite run store.
-- Polling daemon loop.
-- Manual draft PR helper boundary.
-- Codex project config, subagents, and skills.
-- Local tests and local check scripts.
-- No GitHub Actions CI. Run tests locally.
-
-## Useful commands
-
-```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e '.[dev]'
 make local-check
-make full-local-check
+```
+
+Useful commands:
+
+```bash
+make up
 make down
-make docker-up
-codex-fleet up --repo .
-codex-fleet down --repo .
 make demo
+make package-smoke
+make release-check
 codex-fleet logs --repo .
-codex-fleet plane-frontend install --repo .
-codex-fleet plane-frontend status --repo .
-codex-fleet plane-frontend restore --repo .
-codex-fleet plane-fork-preview --repo .
-codex-fleet plane-onboarding-url --repo . --path /path/to/project
 codex-fleet api --repo .
-codex-fleet project add /path/to/project
-codex-fleet project list
-codex-fleet plan-harness --repo /path/to/repo
-codex-fleet apply-harness --repo /path/to/repo
 ```
 
-## npx-style launcher
+## Contributing
 
-This repo includes a Node launcher for local development:
+Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md),
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and
+[docs/development.md](docs/development.md).
 
-```bash
-node scripts/codex-fleet-npx.js up
-```
-
-The package `bin` exposes:
-
-```bash
-npx codex-fleet up
-```
-
-## Plane and Symphony
-
-The product UI uses a small branded Plane fork. Keep it shallow and rebaseable: branding, local onboarding, add-project flow, run controls, and run status panels.
-
-Until a public Plane fork URL exists, the local Plane customization is tracked as `patches/plane-codex-fleet.patch`; `codex-fleet plane-source` can apply it to a pinned upstream Plane checkout. The default pin is recorded in `src/codex_fleet/resources/plane-source.lock.yml`, and `codex-fleet plane-source --status` prints the lock metadata beside the local checkout manifest.
-
-OpenAI Symphony is used as an architecture reference: poll tracker, isolate workspaces, run a coding agent, track state, and return work for human review. codex-fleet implements a lean Python version.
-
-## Roadmap
-
-- Pin the Plane fork/submodule once the public fork URL is stable.
-- Add stronger Plane fork build/browser verification gates.
-- Prove the real Codex CLI runner end to end on a tiny local task.
-- Add stale claim recovery and restart reconciliation.
-- Expand harness scan/apply into a preview-first setup flow.
-- Add PR links and optional review-agent pipelines after the local flow is solid.
+Good first contributions are small docs fixes, doctor checks, install
+improvements, and focused tests around state transitions.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Codex Fleet original code and docs are source-available under the
+[Codex Fleet Source Available License v1.0](LICENSE.md). It is free for
+individuals, education, research, evaluation, noncommercial use, and
+organizations below USD $1,000,000 annual recurring revenue or equivalent annual
+revenue.
+
+Commercial production use, managed hosting, resale, embedding in a commercial
+product, or use by organizations at or above USD $1,000,000 annual recurring
+revenue requires a commercial license.
+
+The Plane fork under `apps/plane/` remains AGPL-3.0. See
+[docs/license-boundary.md](docs/license-boundary.md).

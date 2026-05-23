@@ -42,7 +42,7 @@ codex-fleet provides:
 - loopback local API
 - harness scanner and writer
 - deterministic task claiming
-- isolated git worktrees
+- root-owned isolated git worktrees
 - internal fake runner for tests and smoke checks
 - Codex CLI runner for normal local work
 - Codex App Server runner boundary for richer future runs
@@ -66,11 +66,11 @@ codex-fleet API
 codex-fleet daemon/orchestrator
   -> claims Ready work
   -> moves item to Running
-  -> creates isolated worktree
+  -> creates or reuses the root task worktree
   -> invokes Codex runner, or the internal fake runner in smoke mode
   -> stores evidence
   -> comments in Plane
-  -> moves item to Human Review or Rework
+  -> moves item to Needs Human Input or Rework
 
 project registry
   -> maps local folders to Plane projects
@@ -145,18 +145,14 @@ If a dependency is missing, fail with a precise next action. Do not fail with a 
 
 ## Workflow States
 
-The required Plane states are:
+The required visible Plane states are:
 
 - Backlog
-- Planning
 - Ready
 - Running
-- Needs Input
-- Human Review
-- Rework
+- Needs Human Input
+- Merge
 - Done
-- Blocked
-- Cancelled
 
 Only Ready items are eligible for automatic dispatch.
 
@@ -165,7 +161,7 @@ Workflow modes:
 - `execute_only`: create and run one implementer child task.
 - `plan_only`: run planner and create child tasks for human review.
 - `plan_execute`: run planner, create child tasks, and auto-run eligible children.
-- `full_auto`: run planner/worker/reviewer children, move parent to Done when required children pass, and create a delivery task.
+- `full_auto`: run planner/worker/reviewer children and return the root task to `Needs Human Input`.
 
 ## Run State Machine
 
@@ -181,19 +177,19 @@ Ready
   -> runner_event
   -> runner_completed
   -> collecting_evidence
-  -> Planning | Needs Input | Human Review | Rework | Blocked | Cancelled
+  -> Needs Human Input | Rework | Blocked | Cancelled
 ```
 
 Tracker transitions:
 
 - Ready -> Running before the runner starts.
-- Running -> Human Review on success.
+- Running -> Needs Human Input on success.
 - Running -> Planning when a full-agent lead creates Ready child tasks.
-- Running -> Needs Input when Codex asks a blocking question.
+- Running -> Needs Human Input when Codex asks a blocking question.
 - Running -> Rework on runner failure.
 - Running -> Blocked when local setup or credentials are missing.
 - Running -> Cancelled only through explicit operator cancellation.
-- Done remains a human-controlled final acceptance state.
+- Merge is the human approval state; Done is reached after successful delivery.
 
 Agents can produce code, summaries, verification, and artifacts. Agents do not decide final state.
 
@@ -365,7 +361,7 @@ The branded Plane fork should expose:
 - harness scan/apply status
 - Ready work view
 - Running work view
-- Human Review view
+- Needs Human Input view
 - Rework view
 - run controls on work item detail
 - compact run controls on list rows
@@ -451,7 +447,7 @@ Browser verification must prove:
 - project can be added
 - harness scan/apply is visible
 - Ready item moves to Running
-- fake success moves to Human Review
+- fake success moves to Needs Human Input
 - fake failure moves to Rework
 - worktree path is visible
 - Plane comments/status/logs are visible
@@ -474,7 +470,7 @@ Do not mark this product work complete until the audit maps every requirement to
 - required Plane states/views
 - local project registration
 - harness scan/apply evidence
-- Ready -> Running -> Human Review evidence
+- Ready -> Running -> Needs Human Input evidence
 - Ready -> Running -> Rework evidence
 - worktree creation evidence
 - fake runner evidence
@@ -506,7 +502,7 @@ Deliver the user experience where `codex-fleet up --repo .` or `npx codex-fleet 
 
 Keep Plane as the product UI. Do not build a custom Kanban UI. Do not let Plane shell out or run Codex directly. Plane UI may only call token-protected loopback codex-fleet API intents. codex-fleet owns project registration, path validation, duplicate claims, worktrees, runner execution, comments, artifacts, and final state transitions.
 
-Implement and verify: branded Plane no-login onboarding, project folder registry, harness scan/apply flow, work-item run controls, run status panels, Ready -> Running -> Human Review success, Ready -> Running -> Rework failure, stale claim recovery, safe real Codex CLI preflight, docs, security tests, browser verification, and completion audit.
+Implement and verify: branded Plane no-login onboarding, project folder registry, harness scan/apply flow, work-item run controls, run status panels, Ready -> Running -> Needs Human Input success, Ready -> Running -> Rework failure, stale claim recovery, safe real Codex CLI preflight, docs, security tests, browser verification, and completion audit.
 
 Before marking complete, run the validation gates in docs/product-design.md and update docs/completion-audit.md with concrete evidence.
 ```

@@ -1,5 +1,9 @@
 # Plan: V2 Agent Control Plane UX
 
+Historical plan: this file records an earlier design snapshot and may mention
+legacy workflow labels such as `Human Review` and `Needs Input`. The current
+public workflow is documented in `docs/workflow.md`.
+
 ## Goal
 
 Make codex-fleet feel like a local team of visible Codex employees working inside Plane:
@@ -291,7 +295,7 @@ Default values:
 Add helper copy:
 
 ```text
-Runs happen in isolated git worktrees. codex-fleet never merges or deploys automatically.
+Historical design note: runs happened in isolated git worktrees and delivery was kept manual.
 ```
 
 ### Project Settings

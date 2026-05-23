@@ -1,17 +1,56 @@
-Apache License
-Version 2.0, January 2004
-http://www.apache.org/licenses/
+Codex Fleet Source Available License v1.0
 
-Copyright 2026 codex-fleet contributors
+Copyright (c) 2026 codex-fleet contributors.
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+This license is intentionally source-available, not OSI open source.
 
-    http://www.apache.org/licenses/LICENSE-2.0
+1. Grant
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+Subject to this license, you may use, copy, modify, and distribute the Codex
+Fleet original materials for:
+
+- personal use;
+- education and research;
+- evaluation;
+- noncommercial use;
+- internal use by an organization with less than USD $1,000,000 annual recurring
+  revenue or equivalent annual revenue.
+
+2. Commercial restriction
+
+You need a separate commercial license from the project owner before you may:
+
+- use Codex Fleet for commercial production work at or above USD $1,000,000
+  annual recurring revenue or equivalent annual revenue;
+- provide Codex Fleet as a hosted, managed, resale, consulting-delivered, or
+  outsourced service;
+- embed Codex Fleet in a commercial product or service;
+- sell, sublicense, or otherwise commercially exploit Codex Fleet.
+
+3. Plane and third-party code
+
+This license does not apply to third-party code or to Plane-derived code. The
+Plane fork under apps/plane/ remains licensed under the GNU Affero General Public
+License v3.0 as stated in apps/plane/LICENSE.txt and apps/plane/package.json.
+You must comply with those licenses separately.
+
+4. Notices
+
+You must preserve copyright, license, and attribution notices in substantial
+copies or modified versions of the Codex Fleet original materials.
+
+5. No trademark rights
+
+This license does not grant rights to use Codex Fleet names, logos, or branding
+except as needed to describe your copy or fork truthfully.
+
+6. No warranty
+
+The software is provided "as is", without warranty of any kind, express or
+implied, including warranties of merchantability, fitness for a particular
+purpose, and noninfringement.
+
+7. Legal review
+
+This project license is a project policy document and must be reviewed by legal
+counsel before any public commercial enforcement or paid licensing launch.
