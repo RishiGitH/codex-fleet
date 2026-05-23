@@ -1,12 +1,17 @@
 <svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
   <title id="title">codex-fleet logo</title>
-  <desc id="desc">A geometric fleet mark for codex-fleet.</desc>
-  <rect width="512" height="512" rx="112" fill="#0B1020"/>
-  <path d="M128 164L224 108L224 220L128 276L128 164Z" fill="#49D3FF"/>
-  <path d="M240 100L336 156L336 268L240 212L240 100Z" fill="#7CFFB2"/>
-  <path d="M352 172L416 210L416 322L352 284L352 172Z" fill="#F7C948"/>
-  <path d="M96 306L192 250L288 306L192 362L96 306Z" fill="#4F8CFF"/>
-  <path d="M208 370L304 314L416 378L320 434L208 370Z" fill="#A78BFA"/>
-  <path d="M224 236L336 300L336 412L224 348L224 236Z" fill="#FFFFFF" fill-opacity="0.12"/>
-  <path d="M96 306L192 362L192 250L96 194L96 306Z" fill="#FFFFFF" fill-opacity="0.08"/>
+  <desc id="desc">A geometric mark showing three local agent lanes converging into one verified path.</desc>
+  <rect width="512" height="512" rx="112" fill="#08111F"/>
+  <path d="M112 154L210 98V210L112 266V154Z" fill="#47A3FF"/>
+  <path d="M224 90L322 146V258L224 202V90Z" fill="#8B5CF6"/>
+  <path d="M336 154L434 210V322L336 266V154Z" fill="#31D0AA"/>
+  <path d="M112 290L210 234V346L112 402V290Z" fill="#2F7FE8"/>
+  <path d="M224 226L322 282V394L224 338V226Z" fill="#6D5DF6"/>
+  <path d="M336 290L434 346V402L336 458V290Z" fill="#17A982"/>
+  <path d="M112 154L224 218L336 154L434 210" stroke="white" stroke-opacity=".9" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M112 290L224 354L336 290L434 346" stroke="white" stroke-opacity=".9" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="112" cy="154" r="18" fill="#F8FAFC"/>
+  <circle cx="224" cy="218" r="18" fill="#F8FAFC"/>
+  <circle cx="336" cy="154" r="18" fill="#F8FAFC"/>
+  <circle cx="434" cy="210" r="18" fill="#F8FAFC"/>
 </svg>

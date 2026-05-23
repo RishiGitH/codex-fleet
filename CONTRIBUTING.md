@@ -1,40 +1,57 @@
-# Contributing to codex-fleet
+# Contributing to Codex Fleet
 
-Thanks for helping build codex-fleet.
+Thanks for helping build Codex Fleet.
 
-## Local setup
+## Start Here
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
 pip install -e '.[dev]'
-pytest
+make local-check
 ```
 
-## Before opening a PR
+For the product flow, also read:
 
-Run:
+- [docs/concepts.md](docs/concepts.md)
+- [docs/workflow.md](docs/workflow.md)
+- [docs/development.md](docs/development.md)
+- [docs/license-boundary.md](docs/license-boundary.md)
+
+## Pull Request Checklist
+
+Before opening a PR, run:
 
 ```bash
 ruff check .
+mypy src/codex_fleet
 pytest
 python -m codex_fleet doctor --repo .
 python -m codex_fleet budget --repo .
+scripts/check-license-boundary
 ```
 
-## Contribution style
+Run `make package-smoke` when touching packaging, the CLI, or install docs.
+
+## Contribution Style
 
 - Keep PRs focused.
 - Add tests for behavior changes.
-- Update docs when changing user-facing behavior or architecture.
-- Keep `AGENTS.md` short; put detailed knowledge in `docs/` or focused skills.
-- Do not vendor large upstream projects unless a design document explicitly approves it.
+- Update docs when changing user-facing behavior, install flow, security policy,
+  state transitions, or architecture.
+- Keep the Plane fork shallow and rebaseable.
+- Do not vendor large upstream projects unless an architecture decision approves
+  it.
 
-## Architecture decisions
+## License Boundary
 
-For major choices, add a short file in `docs/decisions/`.
+Codex Fleet original code is source-available. Plane-derived code under
+`apps/plane/` is AGPL-3.0. Do not relicense Plane files or add noncommercial
+restrictions to them.
 
-Use this format:
+## Architecture Decisions
+
+For major choices, add a short file in `docs/decisions/`:
 
 ```markdown
 # Decision: short title

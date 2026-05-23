@@ -12,7 +12,7 @@ codex-fleet CLI    -> setup, doctor, local commands
 codex-fleet daemon -> Symphony-style scheduler and run manager
 Project registry   -> local folders known to codex-fleet
 Tracker adapter    -> Plane, memory, later GitHub Issues/Jira/Linear
-Workspace manager  -> isolated git worktrees per work item
+Workspace manager  -> isolated git worktrees owned by root work items
 Runner             -> fake runner in tests, Codex CLI by default, Codex App Server when configured
 GitHub adapter     -> branches, PRs, CI status later
 ```
@@ -23,10 +23,11 @@ GitHub adapter     -> branches, PRs, CI status later
 Ready work item
   -> daemon claims it
   -> state becomes Running
-  -> worktree is created
+  -> root worktree is created or reused
   -> Codex runner executes task
   -> result is recorded
-  -> state becomes Human Review or Rework
+  -> state becomes Needs Human Input or Rework
+  -> human moves the root task to Merge when ready to deliver
 ```
 
 ## Plane fork boundary
@@ -41,6 +42,6 @@ OpenAI Symphony is treated as an architecture reference. The core loop is small 
 
 ## Boundaries
 
-The daemon owns critical state transitions. Codex agents can write code and produce summaries, but the daemon should decide when a task is claimed, moved to review, retried, or failed.
+The daemon owns critical state transitions. Codex agents can write code and produce summaries, but the daemon should decide when a task is claimed, moved to review, merged, retried, or failed.
 
 Plane UI must not shell out or run Codex directly. It calls the loopback codex-fleet API with structured intents such as registering a project or requesting a run for a Plane work item.

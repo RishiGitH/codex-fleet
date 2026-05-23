@@ -4,11 +4,13 @@ codex-fleet runs coding agents against real repositories. Treat it as powerful l
 
 ## Safe defaults
 
-- No auto-merge.
-- No deploy.
+- No surprise auto-merge: delivery happens only after a human moves the root task
+  to `Merge` and project delivery config allows it.
+- No deploy unless explicitly configured.
 - No broad filesystem mounts.
 - No secrets in prompts.
-- Parent tasks move to Done automatically only in `full_auto` after required children and reviewers pass.
+- Parent tasks move to `Needs Human Input` after required child tasks and proof
+  complete; `Merge` is the human approval state.
 - Workspace-write is preferred over full access.
 
 ## Sensitive areas
@@ -40,7 +42,8 @@ The customized Plane UI talks to codex-fleet through a loopback-only API.
 - Expose structured operations only.
 - Do not expose an arbitrary shell command endpoint.
 - Plane UI may request a run; codex-fleet must create worktrees and run Codex.
-- Plane UI may request delivery task creation; codex-fleet must not push, merge, deploy, or create PRs by default.
+- Plane UI may request delivery by moving a root task to `Merge`; codex-fleet
+  must not push, deploy, or create PRs unless project delivery config allows it.
 
 ## Local Plane frontend
 

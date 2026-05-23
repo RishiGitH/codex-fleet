@@ -4,6 +4,10 @@ Last updated: 2026-05-06.
 
 This audit maps the Plane-first codex-fleet objective to current artifacts and command evidence. It is intentionally conservative.
 
+This is a historical audit from the earlier Plane-first milestone. It mentions
+legacy states such as `Human Review`; current product docs use
+`Needs Human Input -> Merge -> Done`.
+
 ## Decision
 
 Status: **complete for the Plane-first local codex-fleet product path**.
