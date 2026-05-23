@@ -84,10 +84,10 @@ def complete_delivery(
         _needs_input(tracker, store, item, metadata, "Delivery cannot merge because the main project worktree has uncommitted changes.")
         return DeliveryResult(False, WorkItemState.NEEDS_HUMAN_INPUT.value, "main worktree dirty")
 
-    check_error = _run_final_checks(config)
-    if check_error:
-        _needs_input(tracker, store, item, metadata, check_error)
-        return DeliveryResult(False, WorkItemState.NEEDS_HUMAN_INPUT.value, "final checks failed")
+    original_head = _current_head(config.repo)
+    if not original_head:
+        _needs_input(tracker, store, item, metadata, f"Delivery cannot record current `{target_branch}` HEAD before merge.")
+        return DeliveryResult(False, WorkItemState.NEEDS_HUMAN_INPUT.value, "target head unknown")
 
     merge = _merge(config, branch, target_branch=target_branch, item=item)
     if merge.returncode != 0:
@@ -100,6 +100,18 @@ def complete_delivery(
             f"Details:\n```\n{_tail((merge.stdout or '') + (merge.stderr or ''), limit=1500)}\n```",
         )
         return DeliveryResult(False, WorkItemState.NEEDS_HUMAN_INPUT.value, "merge failed")
+
+    check_error = _run_final_checks(config)
+    if check_error:
+        rollback = _rollback_target(config, original_head)
+        rollback_details = ""
+        if rollback.returncode != 0:
+            rollback_details = (
+                "\n\nRollback also failed; inspect the main worktree before retrying delivery.\n\n"
+                f"Rollback details:\n```\n{_tail((rollback.stdout or '') + (rollback.stderr or ''), limit=1500)}\n```"
+            )
+        _needs_input(tracker, store, item, metadata, check_error + rollback_details)
+        return DeliveryResult(False, WorkItemState.NEEDS_HUMAN_INPUT.value, "final checks failed")
 
     cleanup_error = _cleanup(config, branch=branch, worktree_path=worktree_path)
     merged_at = int(time.time())
@@ -191,6 +203,17 @@ def _run_final_checks(config: FleetConfig) -> str | None:
                 f"Details:\n```\n{_tail((completed.stdout or '') + (completed.stderr or ''), limit=1500)}\n```"
             )
     return None
+
+
+def _current_head(repo: Path) -> str:
+    completed = _run(["git", "-C", str(repo), "rev-parse", "HEAD"])
+    if completed.returncode != 0:
+        return ""
+    return completed.stdout.strip()
+
+
+def _rollback_target(config: FleetConfig, original_head: str) -> subprocess.CompletedProcess[str]:
+    return _run(["git", "-C", str(config.repo), "reset", "--hard", original_head])
 
 
 def _branch_exists(repo: Path, branch: str) -> bool:

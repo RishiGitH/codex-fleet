@@ -48,9 +48,10 @@ RUN_TRANSITIONS: tuple[TransitionRule, ...] = (
     TransitionRule(RunStatus.CANCEL_REQUESTED.value, RunStatus.CANCELLED.value, "daemon", "cancelled"),
 )
 
-SUCCESS_CHILD_STATES = frozenset({WorkItemState.NEEDS_HUMAN_INPUT.value.lower(), WorkItemState.HUMAN_REVIEW.value.lower(), WorkItemState.DONE.value.lower()})
+SUCCESS_CHILD_STATES = frozenset({WorkItemState.HUMAN_REVIEW.value.lower(), WorkItemState.DONE.value.lower()})
 BLOCKING_CHILD_STATES = frozenset(
     {
+        WorkItemState.NEEDS_HUMAN_INPUT.value.lower(),
         WorkItemState.NEEDS_INPUT.value.lower(),
         WorkItemState.REWORK.value.lower(),
         WorkItemState.BLOCKED.value.lower(),
@@ -61,7 +62,7 @@ ACTIVE_CHILD_STATES = frozenset({WorkItemState.READY.value.lower(), WorkItemStat
 
 
 def is_successful_child_state(state: str) -> bool:
-    return normalize_state_name(state).lower() in SUCCESS_CHILD_STATES
+    return state.lower() in SUCCESS_CHILD_STATES
 
 
 def is_blocking_child_state(state: str) -> bool:
@@ -69,4 +70,4 @@ def is_blocking_child_state(state: str) -> bool:
 
 
 def is_active_child_state(state: str) -> bool:
-    return state.lower() in ACTIVE_CHILD_STATES
+    return normalize_state_name(state).lower() in ACTIVE_CHILD_STATES

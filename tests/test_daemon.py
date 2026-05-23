@@ -178,7 +178,7 @@ def test_daemon_moves_planning_parent_to_review_when_all_children_are_terminal(t
         [
             WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running"),
             WorkItem(id="2", identifier="CF-2", title="Child one", description=None, state="Done"),
-            WorkItem(id="3", identifier="CF-3", title="Child two", description=None, state="Needs Human Input"),
+            WorkItem(id="3", identifier="CF-3", title="Child two", description=None, state="Human Review"),
         ]
     )
     daemon = FleetDaemon(config, fake_runner=True)
@@ -430,8 +430,9 @@ def test_daemon_deduplicates_parent_blocked_comment_without_parent_run_id(tmp_pa
     daemon.reconcile_completed_parents()
 
     assert len(tracker.comments["1"]) == 1
-    assert "all 1 child task reached Done or a legacy review state" in tracker.comments["1"][0]
-    assert store.list_events("parent:1") == []
+    assert "child work needs attention" in tracker.comments["1"][0]
+    assert "`CF-2` is `Needs Human Input`" in tracker.comments["1"][0]
+    assert [event.kind for event in store.list_events("parent:1")] == ["parent_blocked"]
 
 
 def test_daemon_leaves_planning_parent_waiting_when_a_child_is_active(tmp_path: Path) -> None:
