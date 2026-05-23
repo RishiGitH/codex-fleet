@@ -26,7 +26,7 @@ Ready work item
   -> worktree is created
   -> Codex runner executes task
   -> result is recorded
-  -> state becomes Human Review or Rework
+  -> state becomes Needs Human Input or Rework
 ```
 
 ## Plane fork boundary

@@ -12,8 +12,10 @@ class WorkItemState(StrEnum):
     PLANNING = "Planning"
     READY = "Ready"
     RUNNING = "Running"
+    NEEDS_HUMAN_INPUT = "Needs Human Input"
     NEEDS_INPUT = "Needs Input"
     HUMAN_REVIEW = "Human Review"
+    MERGE = "Merge"
     REWORK = "Rework"
     DONE = "Done"
     BLOCKED = "Blocked"
@@ -31,6 +33,7 @@ class RunStatus(StrEnum):
     RUNNER_COMPLETED = "runner_completed"
     COLLECTING_EVIDENCE = "collecting_evidence"
     PLANNING = "planning"
+    NEEDS_HUMAN_INPUT = "needs_human_input"
     NEEDS_INPUT = "needs_input"
     HUMAN_REVIEW = "human_review"
     DONE = "done"
@@ -125,7 +128,7 @@ class RunResult:
 class NeedsInput:
     question: str
     needed_to_continue: bool = True
-    suggested_state: str = WorkItemState.NEEDS_INPUT.value
+    suggested_state: str = WorkItemState.NEEDS_HUMAN_INPUT.value
 
 
 @dataclass(frozen=True)

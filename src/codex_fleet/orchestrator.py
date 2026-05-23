@@ -6,12 +6,15 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+from typing import TypedDict
 from uuid import uuid4
 
 from codex_fleet.config import FleetConfig
 from codex_fleet.models import ProposedTask, RunRecord, RunStatus, WorkItem, WorkItemState
 from codex_fleet.project_registry import normalize_codex_settings
+from codex_fleet.proof_pack import best_proof_run, build_parent_proof_settings
 from codex_fleet.runner import Runner
+from codex_fleet.state_policy import is_needs_human_input_state, normalize_state_name
 from codex_fleet.store import RunStore, StoredRun, TaskMetadata
 from codex_fleet.tracker import Tracker
 from codex_fleet.workspace import WorktreeManager
@@ -22,6 +25,14 @@ class OrchestratorResult:
     dispatched: bool
     run: RunRecord | None
     message: str
+
+
+class WorkspaceOwner(TypedDict):
+    root_item_id: str
+    safe_identifier: str
+    branch_name: str
+    target_branch: str
+    use_target_base: bool
 
 
 class Orchestrator:
@@ -42,6 +53,7 @@ class Orchestrator:
         max_child_tasks_per_run: int = 8,
         runner_factory: Callable[[WorkItem], Runner] | None = None,
         agent_task_settings_resolver: Callable[[WorkItem], tuple[str, int]] | None = None,
+        agent_settings_resolver: Callable[[WorkItem], dict[str, object]] | None = None,
     ) -> None:
         self.config = config
         self.tracker = tracker
@@ -52,6 +64,7 @@ class Orchestrator:
         self.max_child_tasks_per_run = max(1, max_child_tasks_per_run)
         self.runner_factory = runner_factory
         self.agent_task_settings_resolver = agent_task_settings_resolver
+        self.agent_settings_resolver = agent_settings_resolver
         self.worktrees = WorktreeManager(config.repo, config.workspace.root)
 
     def run_once(self) -> OrchestratorResult:
@@ -73,9 +86,10 @@ class Orchestrator:
         else:
             workflow_mode = self.workflow_mode
             max_depth = self.max_depth
+        item_settings = self.agent_settings_resolver(item) if self.agent_settings_resolver is not None else {}
         if self._task_depth(item) == 0 and self._has_child_tasks(item.id):
-            if item.state != WorkItemState.PLANNING.value:
-                self.tracker.update_item_state(item.id, WorkItemState.PLANNING.value)
+            if item.state != WorkItemState.RUNNING.value:
+                self.tracker.update_item_state(item.id, WorkItemState.RUNNING.value)
             return OrchestratorResult(False, None, "Parent already has child tasks; waiting for children.")
         if (
             workflow_mode in {"plan_only", "plan_execute", "full_auto"}
@@ -86,7 +100,7 @@ class Orchestrator:
             planner = self._create_planner_child_task(item, workflow_mode=workflow_mode, max_depth=max_depth)
             if planner is not None:
                 self.tracker.create_comment(item.id, f"codex-fleet created planner child task `{planner.identifier}`.")
-                self.tracker.update_item_state(item.id, WorkItemState.PLANNING.value)
+                self.tracker.update_item_state(item.id, WorkItemState.RUNNING.value)
                 return OrchestratorResult(False, None, "Created planner child task.")
         if workflow_mode == "execute_only" and self._task_depth(item) == 0 and not self._has_child_tasks(item.id):
             created = self._create_proposed_tasks(
@@ -103,7 +117,7 @@ class Orchestrator:
             )
             if created:
                 self.tracker.create_comment(item.id, f"codex-fleet created implementer child task `{created[0].identifier}`.")
-                self.tracker.update_item_state(item.id, WorkItemState.PLANNING.value)
+                self.tracker.update_item_state(item.id, WorkItemState.RUNNING.value)
                 return OrchestratorResult(False, None, "Execute-only created an implementer child task.")
         run = RunRecord(id=str(uuid4()), item=item, status=RunStatus.QUEUED)
         run.runner_name = type(runner).__name__
@@ -121,12 +135,20 @@ class Orchestrator:
         if self.store is not None:
             metadata = self.store.get_task_metadata(item.id)
             if metadata is not None and metadata.role:
-                run.settings = normalize_codex_settings({**run.settings, **metadata.settings, "workflow_mode": workflow_mode, "max_depth": max_depth})
+                run.settings = normalize_codex_settings(
+                    {
+                        **run.settings,
+                        **metadata.settings,
+                        **item_settings,
+                        "workflow_mode": workflow_mode,
+                        "max_depth": max_depth,
+                    }
+                )
                 run.agent_role, run.agent_name, run.agent_avatar = _agent_identity_from_role(metadata.role)
                 run.settings["agent_role"] = run.agent_role
                 run.settings["settings_source"] = str(metadata.settings.get("settings_source") or run.settings.get("settings_source") or "project_default")
-                if metadata.settings.get("parent_workflow_mode"):
-                    run.settings["parent_workflow_mode"] = metadata.settings.get("parent_workflow_mode")
+                if item_settings.get("parent_workflow_mode") or metadata.settings.get("parent_workflow_mode"):
+                    run.settings["parent_workflow_mode"] = item_settings.get("parent_workflow_mode") or metadata.settings.get("parent_workflow_mode")
                 if isinstance(metadata.settings.get("human_answers"), list):
                     run.settings["human_answers"] = metadata.settings["human_answers"]
         run.model = _runner_model(runner)
@@ -162,18 +184,57 @@ class Orchestrator:
             run.mark(RunStatus.PREPARING_WORKSPACE)
             self._persist(run)
             self._event(run, "workspace_preparing", {})
-            base_branch = self._dependency_base_branch(item)
-            workspace = self.worktrees.prepare(item, base_branch=base_branch)
+            owner = self._workspace_owner(item, run.settings)
+            workspace = self.worktrees.prepare_named(
+                workspace_key=owner["safe_identifier"],
+                branch_name=owner["branch_name"],
+                base_branch=owner["target_branch"] if owner["use_target_base"] else None,
+            )
+            if owner["root_item_id"] != item.id and workspace.branch_name == f"codex-fleet/{item.safe_identifier}":
+                raise RuntimeError("Child task tried to create its own durable branch")
             run.worktree_path = workspace.path
             run.branch_name = workspace.branch_name
+            run.settings["target_branch"] = owner["target_branch"]
+            run.settings["workspace_owner_item_id"] = owner["root_item_id"]
             self._persist(run)
+            if self.store is not None:
+                root_metadata = self.store.get_task_metadata(owner["root_item_id"])
+                root_settings = dict(root_metadata.settings if root_metadata is not None else {})
+                root_settings.update(
+                    {
+                        "target_branch": owner["target_branch"],
+                        "work_branch": workspace.branch_name,
+                        "branch": workspace.branch_name,
+                        "worktree": str(workspace.path),
+                        "identifier": owner["safe_identifier"],
+                    }
+                )
+                if root_metadata is not None:
+                    self.store.update_task_settings(owner["root_item_id"], root_settings)
+                else:
+                    self.store.upsert_task_metadata(
+                        item_id=owner["root_item_id"],
+                        source="human-requested",
+                        depth=0,
+                        root_item_id=owner["root_item_id"],
+                        settings=root_settings,
+                    )
+                self.store.upsert_workspace_lifecycle(
+                    item_id=owner["root_item_id"],
+                    root_item_id=owner["root_item_id"],
+                    branch_name=workspace.branch_name,
+                    worktree_path=str(workspace.path),
+                    lifecycle_status="active",
+                    target_branch=owner["target_branch"],
+                )
             self._event(
                 run,
                 "workspace_prepared",
                 {
                     "branch_name": workspace.branch_name,
                     "worktree_path": str(workspace.path),
-                    "base_branch": base_branch,
+                    "target_branch": owner["target_branch"],
+                    "workspace_owner_item_id": owner["root_item_id"],
                 },
             )
 
@@ -257,37 +318,37 @@ class Orchestrator:
                     max_depth=max_depth,
                 )
                 if proposed_items and orchestration_mode in {"plan_only", "plan_execute", "full_auto"}:
-                    child_done_state = WorkItemState.DONE.value if orchestration_mode == "full_auto" else WorkItemState.HUMAN_REVIEW.value
-                    run.mark(RunStatus.DONE if orchestration_mode == "full_auto" else RunStatus.HUMAN_REVIEW)
+                    child_done_state = WorkItemState.DONE.value
+                    run.mark(RunStatus.DONE)
                     self._persist(run)
                     self._artifacts(run, result.artifacts)
                     parent_id = self._planner_parent_id(item) or item.id
-                    self._event(run, "parent_waiting", {"parent_item_id": parent_id, "state": WorkItemState.PLANNING.value, "child_count": len(proposed_items)})
+                    self._event(run, "parent_waiting", {"parent_item_id": parent_id, "state": WorkItemState.RUNNING.value, "child_count": len(proposed_items)})
                     self.tracker.create_comment(parent_id, _success_comment(run, result.summary, result.test_commands, proposed_items))
-                    self.tracker.update_item_state(parent_id, WorkItemState.PLANNING.value)
+                    self.tracker.update_item_state(parent_id, WorkItemState.RUNNING.value)
                     if parent_id != item.id:
                         self.tracker.update_item_state(item.id, child_done_state)
                     if self.store is not None:
                         self.store.finish_claim(item.id, run.id, "completed")
-                    return OrchestratorResult(True, run, "Run created child tasks and moved parent to Planning.")
+                    return OrchestratorResult(True, run, "Run created child tasks and kept parent Running.")
                 if workflow_mode == "full_auto" and run.agent_role != "planner":
-                    delivery_item = self._create_delivery_task(run, result.summary, result.test_commands)
-                    run.mark(RunStatus.DONE)
+                    delivery_item = self._create_delivery_task(run, result.summary, result.test_commands) if self.config.delivery.create_task else None
+                    run.mark(RunStatus.NEEDS_HUMAN_INPUT)
                     self._persist(run)
                     self._artifacts(run, result.artifacts)
-                    self._event(run, "parent_completed", {"state": WorkItemState.DONE.value, "delivery_item_id": delivery_item.id if delivery_item else None})
+                    self._event(run, "parent_waiting_for_merge", {"state": WorkItemState.NEEDS_HUMAN_INPUT.value, "delivery_item_id": delivery_item.id if delivery_item else None})
                     self.tracker.create_comment(
                         item.id,
                         _success_comment(run, result.summary, result.test_commands)
-                        + ("\n\nFull auto completed and created delivery task `" + delivery_item.identifier + "`." if delivery_item else "\n\nFull auto completed."),
+                        + ("\n\nFull auto completed and created delivery task `" + delivery_item.identifier + "`." if delivery_item else "\n\nFull auto completed. Move this task to `Merge` when you are ready to merge and clean up the worktree."),
                     )
-                    self.tracker.update_item_state(item.id, WorkItemState.DONE.value)
+                    self.tracker.update_item_state(item.id, WorkItemState.NEEDS_HUMAN_INPUT.value)
                     if self.store is not None:
                         self.store.finish_claim(item.id, run.id, "completed")
-                    return OrchestratorResult(True, run, "Full auto completed and moved parent to Done.")
+                    return OrchestratorResult(True, run, "Full auto completed and moved parent to Needs Human Input.")
 
-                final_state = WorkItemState.HUMAN_REVIEW.value
-                final_status = RunStatus.HUMAN_REVIEW
+                final_state = WorkItemState.NEEDS_HUMAN_INPUT.value
+                final_status = RunStatus.NEEDS_HUMAN_INPUT
                 if str(run.settings.get("parent_workflow_mode") or workflow_mode) == "full_auto" and self._task_depth(item) > 0:
                     final_state = WorkItemState.DONE.value
                     final_status = RunStatus.DONE
@@ -328,7 +389,7 @@ class Orchestrator:
                     if self.store is not None:
                         self.store.finish_claim(item.id, run.id, "completed")
                     return full_auto_recovery
-                run.mark(RunStatus.NEEDS_INPUT, question)
+                run.mark(RunStatus.NEEDS_HUMAN_INPUT, question)
                 self._persist(run)
                 self._artifacts(run, result.artifacts)
                 self._event(
@@ -343,7 +404,7 @@ class Orchestrator:
                 if self.store is not None:
                     self.store.record_needs_input(run.id, item.id, question)
                 self.tracker.create_comment(item.id, _needs_input_comment(run, question))
-                self.tracker.update_item_state(item.id, WorkItemState.NEEDS_INPUT.value)
+                self.tracker.update_item_state(item.id, WorkItemState.NEEDS_HUMAN_INPUT.value)
                 if self.store is not None:
                     self.store.finish_claim(item.id, run.id, "blocked")
                 return OrchestratorResult(True, run, "Run needs human input.")
@@ -358,7 +419,7 @@ class Orchestrator:
                 return full_auto_recovery
             self._persist(run)
             self._artifacts(run, result.artifacts)
-            target_state = WorkItemState.NEEDS_INPUT.value
+            target_state = WorkItemState.NEEDS_HUMAN_INPUT.value
             self._event(run, "failed", {"error": result.error or result.summary, "state": target_state, "run_status": RunStatus.REWORK.value})
             self.tracker.create_comment(
                 item.id,
@@ -373,11 +434,11 @@ class Orchestrator:
                 return OrchestratorResult(True, run, "Run failed, but Plane state confirmation is pending.")
             if self.store is not None:
                 self.store.finish_claim(item.id, run.id, "failed")
-            return OrchestratorResult(True, run, "Run failed and moved to Needs Input.")
+            return OrchestratorResult(True, run, "Run failed and moved to Needs Human Input.")
         except Exception as exc:  # noqa: BLE001 - orchestration boundary converts failures to tracker status.
             run.mark(RunStatus.BLOCKED, str(exc))
             self._persist(run)
-            target_state = WorkItemState.NEEDS_INPUT.value
+            target_state = WorkItemState.NEEDS_HUMAN_INPUT.value
             self._event(run, "blocked", {"error": str(exc), "state": target_state, "run_status": RunStatus.BLOCKED.value})
             self.tracker.create_comment(
                 item.id,
@@ -394,7 +455,7 @@ class Orchestrator:
                 return OrchestratorResult(True, run, "Run errored, but Plane state confirmation is pending.")
             if self.store is not None:
                 self.store.finish_claim(item.id, run.id, "failed")
-            return OrchestratorResult(True, run, "Run errored and moved to Needs Input.")
+            return OrchestratorResult(True, run, "Run errored and moved to Needs Human Input.")
 
     def _persist(self, run: RunRecord) -> None:
         if self.store is None:
@@ -640,7 +701,14 @@ class Orchestrator:
         dependencies = self.tracker.fetch_items_by_ids(list(metadata.depends_on))
         if len(dependencies) < len(metadata.depends_on):
             return True
-        return any(dependency.state.lower() not in {"human review", "done"} for dependency in dependencies)
+        for dependency in dependencies:
+            if normalize_state_name(dependency.state).lower() in {WorkItemState.NEEDS_HUMAN_INPUT.value.lower(), WorkItemState.DONE.value.lower()}:
+                continue
+            latest = self.store.latest_run_for_item(dependency.id)
+            if is_needs_human_input_state(dependency.state) and latest is not None and latest.status in {RunStatus.NEEDS_HUMAN_INPUT.value, RunStatus.HUMAN_REVIEW.value, RunStatus.DONE.value}:
+                continue
+            return True
+        return False
 
     def _dependency_base_branch(self, item: WorkItem) -> str | None:
         if self.store is None:
@@ -653,7 +721,7 @@ class Orchestrator:
             dependency_run = self.store.latest_run_for_item(dependency_id)
             if dependency_run is None or not dependency_run.branch_name:
                 continue
-            if dependency_run.status not in {RunStatus.HUMAN_REVIEW.value, RunStatus.DONE.value}:
+            if dependency_run.status not in {RunStatus.NEEDS_HUMAN_INPUT.value, RunStatus.HUMAN_REVIEW.value, RunStatus.DONE.value}:
                 continue
             dependency_runs.append(dependency_run)
         if not dependency_runs:
@@ -664,6 +732,43 @@ class Orchestrator:
                 if _normalize_agent_role(dependency_run.agent_role) == role:
                     return dependency_run.branch_name
         return dependency_runs[-1].branch_name
+
+    def _workspace_owner(self, item: WorkItem, run_settings: dict[str, object] | None = None) -> WorkspaceOwner:
+        metadata = self.store.get_task_metadata(item.id) if self.store is not None else None
+        root_item_id = item.id
+        root_identifier = item.identifier
+        settings = {**dict(metadata.settings if metadata is not None else {}), **dict(run_settings or {})}
+        if metadata is not None and (metadata.root_item_id or metadata.parent_item_id):
+            root_item_id = metadata.root_item_id or metadata.parent_item_id or item.id
+            if root_item_id != item.id:
+                root_items = self.tracker.fetch_items_by_ids([root_item_id])
+                if root_items:
+                    root_identifier = root_items[0].identifier
+                    root_metadata = self.store.get_task_metadata(root_item_id) if self.store is not None else None
+                    if root_metadata is not None:
+                        settings = {**root_metadata.settings, **settings}
+                elif metadata.parent_identifier:
+                    root_identifier = metadata.parent_identifier
+        workspace = self.store.get_workspace_lifecycle(root_item_id) if self.store is not None else None
+        safe_identifier = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in root_identifier)
+        branch_name = str(
+            (workspace.branch_name if workspace is not None else "")
+            or settings.get("work_branch")
+            or settings.get("branch")
+            or f"codex-fleet/{safe_identifier}"
+        ).strip()
+        target_branch = str(
+            (workspace.target_branch if workspace is not None else "")
+            or settings.get("target_branch")
+            or _default_target_branch(self.config.repo)
+        ).strip()
+        return {
+            "root_item_id": root_item_id,
+            "safe_identifier": safe_identifier,
+            "branch_name": branch_name,
+            "target_branch": target_branch,
+            "use_target_base": workspace is None,
+        }
 
     def _commit_workspace_changes(self, run: RunRecord) -> str | None:
         if run.worktree_path is None:
@@ -730,6 +835,11 @@ class Orchestrator:
             return True
         return "codex-fleet task settings" in (item.description or "")
 
+    def _effective_parent_workflow_mode(self, settings: dict[str, object]) -> str:
+        if self.workflow_mode == "full_auto":
+            return "full_auto"
+        return _normalize_workflow_mode(str(settings.get("workflow_mode") or self.workflow_mode))
+
     def _complete_ready_full_auto_parent(self) -> OrchestratorResult | None:
         if self.store is None:
             return None
@@ -740,18 +850,26 @@ class Orchestrator:
         for parent in parents:
             metadata = self.store.get_task_metadata(parent.id)
             settings = metadata.settings if metadata is not None else {}
-            if settings.get("workflow_mode") != "full_auto" or parent.state == WorkItemState.DONE.value:
+            if (
+                self._effective_parent_workflow_mode(settings) != "full_auto"
+                or parent.state in {WorkItemState.DONE.value, WorkItemState.NEEDS_HUMAN_INPUT.value}
+                or self._full_auto_parent_completion_announced(parent.id)
+            ):
                 continue
             children_metadata = self.store.list_child_task_metadata(parent.id)
             child_ids = [child.item_id for child in children_metadata if child.role != "delivery_manager"]
             children = self.tracker.fetch_items_by_ids(child_ids)
             if not child_ids or len(children) != len(child_ids):
                 continue
-            failed = [child for child in children if child.state in {WorkItemState.REWORK.value, WorkItemState.BLOCKED.value, WorkItemState.CANCELLED.value, WorkItemState.NEEDS_INPUT.value}]
+            failed = [
+                child
+                for child in children
+                if child.state in {WorkItemState.REWORK.value, WorkItemState.BLOCKED.value, WorkItemState.CANCELLED.value}
+            ]
             if failed:
                 self._record_parent_waiting_on_child(parent, failed, children_metadata)
                 continue
-            if all(child.state in {WorkItemState.HUMAN_REVIEW.value, WorkItemState.DONE.value} for child in children):
+            if all(normalize_state_name(child.state) in {WorkItemState.NEEDS_HUMAN_INPUT.value, WorkItemState.DONE.value} for child in children):
                 synthetic = RunRecord(id=str(uuid4()), item=parent, status=RunStatus.DONE)
                 primary = self._primary_child_run(children_metadata)
                 if primary is not None:
@@ -761,20 +879,34 @@ class Orchestrator:
                     synthetic.reasoning_effort = primary.reasoning_effort
                     synthetic.settings = dict(primary.settings)
                 synthetic.settings.update(self._aggregate_child_proof(children_metadata))
-                self._create_delivery_task(synthetic, "All required child tasks passed.", ("child tasks passed",))
-                self.tracker.create_comment(parent.id, "codex-fleet full auto completed all required child tasks and moved this parent to Done.")
-                self.tracker.update_item_state(parent.id, WorkItemState.DONE.value)
+                if self.config.delivery.create_task:
+                    self._create_delivery_task(synthetic, "All required child tasks passed.", ("child tasks passed",))
+                self.store.add_event(
+                    _parent_event_run_id(parent.id),
+                    "full_auto_parent_completed",
+                    {"parent_item_id": parent.id, "state": WorkItemState.NEEDS_HUMAN_INPUT.value},
+                )
+                self.tracker.create_comment(parent.id, _full_auto_parent_completed_comment(synthetic))
+                self.tracker.update_item_state(parent.id, WorkItemState.NEEDS_HUMAN_INPUT.value)
                 return OrchestratorResult(False, None, "Full auto parent completed.")
         return None
+
+    def _full_auto_parent_completion_announced(self, parent_item_id: str) -> bool:
+        if self.store is None:
+            return False
+        return any(
+            event.kind == "full_auto_parent_completed"
+            for event in self.store.list_events(_parent_event_run_id(parent_item_id))
+        )
 
     def _normalize_full_auto_child_review_states(self) -> int:
         """Accept successful full-auto child tasks automatically.
 
         Full-auto parents are orchestration containers. Their child agents may
-        still land in Human Review after older daemon versions, stale Plane
-        state, or compatibility paths. Normalize those passing children to Done
-        before parent reconciliation so users do not need to manually review
-        every agent task in a full-auto demo flow.
+        still land in legacy human-input states after older daemon versions,
+        stale Plane state, or compatibility paths. Normalize those passing
+        children to Done before parent reconciliation so users do not need to
+        manually review every agent task in a full-auto demo flow.
         """
         if self.store is None:
             return 0
@@ -782,7 +914,7 @@ class Orchestrator:
         for parent_id in self.store.list_parent_item_ids_with_children():
             parent_metadata = self.store.get_task_metadata(parent_id)
             parent_settings = parent_metadata.settings if parent_metadata is not None else {}
-            if parent_settings.get("workflow_mode") != "full_auto":
+            if self._effective_parent_workflow_mode(parent_settings) != "full_auto":
                 continue
             children_metadata = [
                 metadata
@@ -797,9 +929,14 @@ class Orchestrator:
             }
             for metadata in children_metadata:
                 child = children.get(metadata.item_id)
-                if child is None or child.state != WorkItemState.HUMAN_REVIEW.value:
-                    continue
                 latest = self.store.latest_run_for_item(metadata.item_id)
+                is_waiting_for_review = child is not None and is_needs_human_input_state(child.state)
+                latest_waiting_for_review = latest is not None and latest.status in {
+                    RunStatus.NEEDS_HUMAN_INPUT.value,
+                    RunStatus.HUMAN_REVIEW.value,
+                }
+                if child is None or not (is_waiting_for_review or latest_waiting_for_review):
+                    continue
                 event_run_id = latest.id if latest is not None else _parent_event_run_id(parent_id)
                 duplicate = [
                     event
@@ -811,7 +948,7 @@ class Orchestrator:
                     self.tracker.update_item_state(metadata.item_id, WorkItemState.DONE.value)
                     accepted += 1
                     continue
-                if latest is not None and latest.status == RunStatus.HUMAN_REVIEW.value:
+                if latest is not None and latest.status in {RunStatus.NEEDS_HUMAN_INPUT.value, RunStatus.HUMAN_REVIEW.value}:
                     self.store.update_run_status(latest.id, RunStatus.DONE.value)
                 self.store.add_event(
                     event_run_id,
@@ -834,55 +971,13 @@ class Orchestrator:
     def _primary_child_run(self, children_metadata: Sequence[TaskMetadata]) -> StoredRun | None:
         if self.store is None:
             return None
-        for preferred_role in ("implementer", "test_reviewer", "quality_reviewer", "code_scout"):
-            for metadata in children_metadata:
-                if getattr(metadata, "role", None) == preferred_role:
-                    run = self.store.latest_run_for_item(str(metadata.item_id))
-                    if run is not None:
-                        return run
-        for metadata in children_metadata:
-            run = self.store.latest_run_for_item(str(metadata.item_id))
-            if run is not None:
-                return run
-        return None
+        runs = [run for metadata in children_metadata if (run := self.store.latest_run_for_item(str(metadata.item_id))) is not None]
+        return best_proof_run(runs)
 
     def _aggregate_child_proof(self, children_metadata: Sequence[TaskMetadata]) -> dict[str, object]:
         if self.store is None:
             return {}
-        candidates: list[tuple[int, StoredRun]] = []
-        for metadata in children_metadata:
-            run = self.store.latest_run_for_item(str(metadata.item_id))
-            if run is None:
-                continue
-            settings = run.settings or {}
-            score = _proof_score(settings)
-            if score:
-                candidates.append((score, run))
-        if not candidates:
-            return {}
-        candidates.sort(key=lambda item: item[0], reverse=True)
-        run = candidates[0][1]
-        settings = run.settings or {}
-        proof: dict[str, object] = {
-            "proof_source_run_id": run.id,
-            "proof_source_identifier": run.identifier,
-            "proof_source_role": run.agent_role,
-        }
-        for key in (
-            "preview_url",
-            "test_video_path",
-            "test_video_url",
-            "screenshot_paths",
-            "test_proof_status",
-            "proof_status",
-            "proof_kind",
-            "proof_warning",
-            "proof_log_paths",
-        ):
-            value = settings.get(key)
-            if value:
-                proof[key] = value
-        return proof
+        return build_parent_proof_settings(self.store, children_metadata)
 
     def _record_parent_waiting_on_child(
         self,
@@ -897,6 +992,13 @@ class Orchestrator:
                 for item in failed_children
             ],
         }
+        first = failed_children[0]
+        comment = f"codex-fleet is waiting on child `{first.identifier}`: `{first.state}`."
+        try:
+            if any(existing.body_text == comment for existing in self.tracker.list_comments(parent.id)):
+                return
+        except Exception:  # noqa: BLE001 - comment dedupe should not hide blocker status.
+            pass
         if self.store is not None:
             parent_run_id = next(
                 (
@@ -915,8 +1017,7 @@ class Orchestrator:
             if existing:
                 return
             self.store.add_event(run_id, "parent_blocked", payload)
-        first = failed_children[0]
-        self.tracker.create_comment(parent.id, f"codex-fleet is waiting on child `{first.identifier}`: `{first.state}`.")
+        self.tracker.create_comment(parent.id, comment)
 
     def _confirm_item_state(self, item_id: str, expected_state: str, *, attempts: int = 4, delay_seconds: float = 0.25) -> bool:
         expected = expected_state.lower()
@@ -957,7 +1058,7 @@ class Orchestrator:
                 "codex-fleet kept full auto moving by using reasonable assumptions and creating fallback child tasks:\n"
                 + "\n".join(f"- `{child.identifier}` {child.title}" for child in proposed_items),
             )
-            self.tracker.update_item_state(parent_id, WorkItemState.PLANNING.value)
+            self.tracker.update_item_state(parent_id, WorkItemState.RUNNING.value)
             self.tracker.create_comment(
                 item.id,
                 "codex-fleet converted the planner blocker into fallback child tasks for full auto.\n\n"
@@ -981,7 +1082,7 @@ class Orchestrator:
         root_parent_id = self._root_parent_id(item)
         if root_parent_id:
             self.tracker.create_comment(root_parent_id, f"codex-fleet created repair task `{repair.identifier}` for `{item.identifier}`.")
-            self.tracker.update_item_state(root_parent_id, WorkItemState.PLANNING.value)
+            self.tracker.update_item_state(root_parent_id, WorkItemState.RUNNING.value)
         return OrchestratorResult(True, run, f"Full auto created repair task {repair.identifier}.")
 
     def _create_full_auto_fallback_tasks(
@@ -1141,7 +1242,7 @@ class Orchestrator:
             f"Proof warning: {proof_warning or 'None'}\n\n"
             f"Proof logs:\n{proof_log_lines}\n\n"
             "PR URL: Not created yet. If this repo has a GitHub origin, codex-fleet should create a draft PR before delivery completion.\n\n"
-            "Mark this delivery task Done to merge the result and clean up the worktree. If merge or cleanup fails, codex-fleet will move this task to Needs Input and keep the worktree intact."
+            "Legacy delivery task. New flows deliver from the original task when a human moves it to Merge. If merge or cleanup fails, codex-fleet will move the original task to Needs Human Input and keep the worktree intact."
         )
         try:
             item = self.tracker.create_work_item(
@@ -1260,38 +1361,7 @@ def _success_comment(
     proposed_items: tuple[WorkItem, ...] = (),
 ) -> str:
     tests = "\n".join(f"- {command}" for command in test_commands) or "- not reported"
-    proof_lines: list[str] = []
-    preview_url = run.settings.get("preview_url")
-    if isinstance(preview_url, str) and preview_url.strip():
-        proof_lines.append(f"- Preview URL: {preview_url}")
-    video_path = run.settings.get("test_video_path")
-    video_url = run.settings.get("test_video_url")
-    if isinstance(video_url, str) and video_url.strip():
-        proof_lines.append(f"- Playwright video: {video_url}")
-        proof_lines.append(
-            f'<video controls preload="metadata" width="720" src="{video_url}">'
-            f'<a href="{video_url}">Open Playwright video</a>'
-            "</video>"
-        )
-    if isinstance(video_path, str) and video_path.strip():
-        proof_lines.append(f"- Playwright video path: `{video_path}`")
-    screenshots = run.settings.get("screenshot_paths")
-    if isinstance(screenshots, list) and screenshots:
-        proof_lines.append("- Screenshots:")
-        proof_lines.extend(f"  - `{path}`" for path in screenshots if isinstance(path, str))
-    proof_kind = run.settings.get("proof_kind")
-    proof_status = run.settings.get("proof_status") or run.settings.get("test_proof_status")
-    if isinstance(proof_kind, str) and proof_kind.strip():
-        proof_lines.append(f"- Proof kind: {proof_kind}")
-    if isinstance(proof_status, str) and proof_status.strip():
-        proof_lines.append(f"- Proof status: {proof_status}")
-    proof_warning = run.settings.get("proof_warning")
-    if isinstance(proof_warning, str) and proof_warning.strip():
-        proof_lines.append(f"- Proof warning: {proof_warning}")
-    proof_logs = run.settings.get("proof_log_paths")
-    if isinstance(proof_logs, list) and proof_logs:
-        proof_lines.append("- Proof logs:")
-        proof_lines.extend(f"  - `{path}`" for path in proof_logs if isinstance(path, str))
+    proof_lines = _proof_lines(run.settings)
     proof = "\n\nTest proof:\n" + "\n".join(proof_lines) if proof_lines else ""
     proposed = ""
     if proposed_items:
@@ -1308,21 +1378,56 @@ def _success_comment(
     )
 
 
-def _proof_score(settings: dict[str, object]) -> int:
-    proof_kind = str(settings.get("proof_kind") or "")
-    proof_status = str(settings.get("proof_status") or settings.get("test_proof_status") or "")
-    if settings.get("test_video_url") or settings.get("test_video_path"):
-        return 50
+def _full_auto_parent_completed_comment(run: RunRecord) -> str:
+    lines = [
+        "codex-fleet full auto completed all required child tasks.",
+        "Review proof, then move this task to Merge when you are ready to deliver.",
+    ]
+    proof_lines = _proof_lines(run.settings)
+    if proof_lines:
+        source = str(run.settings.get("proof_source_identifier") or "").strip()
+        role = str(run.settings.get("proof_source_role") or "").strip()
+        source_label = f" from `{source}`" if source else ""
+        role_label = f" ({role})" if role else ""
+        lines.append(f"\nLatest proof{source_label}{role_label}:")
+        lines.extend(proof_lines)
+    return "\n".join(lines)
+
+
+def _proof_lines(settings: dict[str, object]) -> list[str]:
+    proof_lines: list[str] = []
+    preview_url = settings.get("preview_url")
+    if isinstance(preview_url, str) and preview_url.strip():
+        proof_lines.append(f'- Preview: <a href="{preview_url}">Open preview</a>')
+    video_path = settings.get("test_video_path")
+    video_url = settings.get("test_video_url")
+    if isinstance(video_url, str) and video_url.strip():
+        proof_lines.append(f'- Playwright video: <a href="{video_url}">Play video</a>')
+        proof_lines.append(
+            f'<video controls preload="metadata" width="720" src="{video_url}">'
+            f'<a href="{video_url}">Open Playwright video</a>'
+            "</video>"
+        )
+    if isinstance(video_path, str) and video_path.strip():
+        proof_lines.append(f"- Playwright video path: `{video_path}`")
     screenshots = settings.get("screenshot_paths")
     if isinstance(screenshots, list) and screenshots:
-        return 40
-    if proof_kind == "browser_video" or proof_status in {"passed", "video_failed"}:
-        return 35
-    if proof_kind == "cli_logs" or proof_status.startswith("cli_"):
-        return 25
-    if proof_kind == "transcript_only" or proof_status == "transcript_only":
-        return 10
-    return 0
+        proof_lines.append("- Screenshots:")
+        proof_lines.extend(f"  - `{path}`" for path in screenshots if isinstance(path, str))
+    proof_kind = settings.get("proof_kind")
+    proof_status = settings.get("proof_status") or settings.get("test_proof_status")
+    if isinstance(proof_kind, str) and proof_kind.strip():
+        proof_lines.append(f"- Proof kind: {proof_kind}")
+    if isinstance(proof_status, str) and proof_status.strip():
+        proof_lines.append(f"- Proof status: {proof_status}")
+    proof_warning = settings.get("proof_warning")
+    if isinstance(proof_warning, str) and proof_warning.strip():
+        proof_lines.append(f"- Proof warning: {proof_warning}")
+    proof_logs = settings.get("proof_log_paths")
+    if isinstance(proof_logs, list) and proof_logs:
+        proof_lines.append("- Proof logs:")
+        proof_lines.extend(f"  - `{path}`" for path in proof_logs if isinstance(path, str))
+    return proof_lines
 
 
 def _artifact_kind(path: Path) -> str:
@@ -1536,6 +1641,21 @@ def _normalize_agent_role(role: str | None) -> str:
 
 def _normalize_workflow_mode(value: str) -> str:
     return value if value in {"execute_only", "plan_only", "plan_execute", "full_auto"} else "plan_execute"
+
+
+def _default_target_branch(repo: Path) -> str:
+    for branch in ("main", "master"):
+        result = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", branch],
+            cwd=repo,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            return branch
+    current = subprocess.run(["git", "branch", "--show-current"], cwd=repo, text=True, capture_output=True, check=False)
+    return current.stdout.strip() or "main"
 
 
 def _parent_event_run_id(parent_item_id: str) -> str:

@@ -4,7 +4,7 @@ codex-fleet is a local-first control plane for Codex agent fleets.
 
 ## Vision
 
-The product should feel like a local Jira or Linear for Codex agents. A user creates or imports work items, moves one to Ready, and codex-fleet dispatches a Codex agent to work on it in an isolated git worktree. The result comes back to Human Review with proof of work.
+The product should feel like a local Jira or Linear for Codex agents. A user creates or imports work items, moves one to Ready, and codex-fleet dispatches a Codex agent to work on it in an isolated git worktree. The result comes back to Needs Human Input with proof of work.
 
 Plane is the local board. codex-fleet is the dispatcher. Codex is the worker. GitHub is optional review and PR infrastructure.
 

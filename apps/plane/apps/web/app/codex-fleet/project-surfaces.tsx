@@ -31,6 +31,7 @@ import {
   CodexFleetLocalApi,
   CodexFleetLocalApiError,
   DEFAULT_CODEX_FLEET_API_URL,
+  EXPECTED_CODEX_FLEET_API_BUILD,
   ensureCodexFleetLocalConnection,
   type CodexFleetProject,
   type CodexFleetProjectSettings,
@@ -43,7 +44,7 @@ import {
 } from "@/app/codex-fleet/local-api";
 
 const UI_BUILD_MARKER = "apps/plane-codex-fleet-mission-control-v3";
-const EXPECTED_API_BUILD = "codex-fleet-api-board-simplified-v1";
+const EXPECTED_API_BUILD = EXPECTED_CODEX_FLEET_API_BUILD;
 
 const emptySettings: CodexFleetProjectSettings = {
   runner_mode: "app-server",
@@ -216,7 +217,13 @@ export function CodexProjectGate({ projectId, children }: { projectId: string; c
     try {
       const local = await ensureCodexFleetLocalConnection();
       if (!local.token) {
-        setState((current) => ({ ...current, apiUrl: local.apiUrl, token: "", busy: true, message: "Reconnecting Codex Fleet..." }));
+        setState((current) => ({
+          ...current,
+          apiUrl: local.apiUrl,
+          token: "",
+          busy: true,
+          message: "Reconnecting Codex Fleet...",
+        }));
         reconnectCurrentCodexSurface(local.apiUrl);
         return;
       }
@@ -229,7 +236,9 @@ export function CodexProjectGate({ projectId, children }: { projectId: string; c
         busy: false,
         checked: true,
         unconfigured,
-        message: unconfigured ? "Configure codex-fleet before work items can run." : "codex-fleet is ready for this project.",
+        message: unconfigured
+          ? "Configure codex-fleet before work items can run."
+          : "codex-fleet is ready for this project.",
       });
     } catch (error) {
       if (error instanceof CodexFleetLocalApiError && error.code === "codex_not_configured") {
@@ -259,7 +268,12 @@ export function CodexProjectGate({ projectId, children }: { projectId: string; c
 
   if (!state.checked || state.unconfigured) {
     return (
-      <SurfaceShell icon={<Settings className="size-4" />} title="Configure codex-fleet" state={state} onRefresh={check}>
+      <SurfaceShell
+        icon={<Settings className="size-4" />}
+        title="Configure codex-fleet"
+        state={state}
+        onRefresh={check}
+      >
         {state.unconfigured ? (
           <ConfigureCodexPanel projectId={projectId} state={state} onConfigured={check} />
         ) : (
@@ -281,9 +295,13 @@ export function FleetLogsSurface({ projectId }: SurfaceProps) {
   const [selectedRun, setSelectedRun] = useState<CodexFleetRun | null>(null);
   const dashboard = toDashboardView(data.dashboard, data.runs);
   const nodes = toTaskNodes(data.dashboard);
-  const events = records(data.dashboard.events).length ? records(data.dashboard.events) : records(data.logs.recent_events);
+  const events = records(data.dashboard.events).length
+    ? records(data.dashboard.events)
+    : records(data.logs.recent_events);
   const runs = data.runs.map(toRunRow);
-  const attention = runs.filter((run) => ["needs_input", "blocked", "rework", "failed", "stalled"].includes(run.status));
+  const attention = runs.filter((run) =>
+    ["needs_input", "blocked", "rework", "failed", "stalled"].includes(run.status)
+  );
   const artifactGroups = toArtifactGroups(data.runs);
   const proofPack = toProofPackView(data.dashboard);
 
@@ -306,7 +324,9 @@ export function FleetLogsSurface({ projectId }: SurfaceProps) {
           <RecentArtifacts projectId={projectId} groups={artifactGroups.slice(0, 4)} runsExist={data.runs.length > 0} />
         </div>
       )}
-      {selectedRun ? <RunDetailDrawer projectId={projectId} run={selectedRun} onClose={() => setSelectedRun(null)} /> : null}
+      {selectedRun ? (
+        <RunDetailDrawer projectId={projectId} run={selectedRun} onClose={() => setSelectedRun(null)} />
+      ) : null}
     </SurfaceShell>
   );
 }
@@ -314,7 +334,9 @@ export function FleetLogsSurface({ projectId }: SurfaceProps) {
 export function AgentsSurface({ projectId }: SurfaceProps) {
   const { state, data, reload } = useFleetData(projectId, "Agents");
   const activeAgents = records(data.dashboard.active_agents).map(toAgentSession);
-  const recentAgents = (records(data.dashboard.recent_agents).length ? records(data.dashboard.recent_agents) : data.runs).map(toAgentSession);
+  const recentAgents = (
+    records(data.dashboard.recent_agents).length ? records(data.dashboard.recent_agents) : data.runs
+  ).map(toAgentSession);
 
   return (
     <SurfaceShell icon={<Bot className="size-4" />} title="Agents" state={state} onRefresh={reload}>
@@ -336,7 +358,9 @@ export function RunsSurface({ projectId }: SurfaceProps) {
   const [filters, setFilters] = useState({ status: "all", role: "all", task: "", model: "", search: "" });
   const rows = data.runs.map(toRunRow);
   const filteredRows = rows.filter((row) => {
-    const haystack = [row.task, row.role, row.status, row.model, row.reasoning, row.latestEvent].join(" ").toLowerCase();
+    const haystack = [row.task, row.role, row.status, row.model, row.reasoning, row.latestEvent]
+      .join(" ")
+      .toLowerCase();
     return (
       (filters.status === "all" || row.status === filters.status) &&
       (filters.role === "all" || normalizeRole(row.role) === filters.role) &&
@@ -352,13 +376,19 @@ export function RunsSurface({ projectId }: SurfaceProps) {
       {data.unconfigured ? null : (
         <Panel
           title="Run history"
-          action={<span className="cf-mini">{filteredRows.length} of {rows.length} runs</span>}
+          action={
+            <span className="cf-mini">
+              {filteredRows.length} of {rows.length} runs
+            </span>
+          }
         >
           <RunFilters rows={rows} filters={filters} onChange={setFilters} />
           <RunsTable rows={filteredRows} onSelect={(row) => setSelectedRun(row.run)} />
         </Panel>
       )}
-      {selectedRun ? <RunDetailDrawer projectId={projectId} run={selectedRun} onClose={() => setSelectedRun(null)} /> : null}
+      {selectedRun ? (
+        <RunDetailDrawer projectId={projectId} run={selectedRun} onClose={() => setSelectedRun(null)} />
+      ) : null}
     </SurfaceShell>
   );
 }
@@ -371,16 +401,25 @@ export function ArtifactsSurface({ projectId }: SurfaceProps) {
     <SurfaceShell icon={<Archive className="size-4" />} title="Artifacts" state={state} onRefresh={reload}>
       {data.unconfigured ? <ConfigureCodexPanel projectId={projectId} state={state} onConfigured={reload} /> : null}
       {data.unconfigured ? null : (
-        <Panel title="Run artifacts" action={<span className="text-xs text-custom-text-400">{groups.length} runs with output</span>}>
+        <Panel
+          title="Run artifacts"
+          action={<span className="text-xs text-custom-text-400">{groups.length} runs with output</span>}
+        >
           {groups.length === 0 ? (
             <EmptyState
               icon={<Archive className="size-5" />}
               title={data.runs.length ? "Runs exist, but no artifacts were attached" : "No artifacts yet"}
-              body={data.runs.length ? "This likely means artifact capture is incomplete for these runs. Future App Server sessions should attach transcripts, summaries, logs, screenshots, or changed-file manifests." : "Artifacts appear after an agent writes transcripts, summaries, logs, screenshots, or changed-file manifests."}
+              body={
+                data.runs.length
+                  ? "This likely means artifact capture is incomplete for these runs. Future App Server sessions should attach transcripts, summaries, logs, screenshots, or changed-file manifests."
+                  : "Artifacts appear after an agent writes transcripts, summaries, logs, screenshots, or changed-file manifests."
+              }
             />
           ) : (
             <div className="grid gap-3">
-              {groups.map((group) => <ArtifactGroup key={group.run.id} projectId={projectId} group={group} />)}
+              {groups.map((group) => (
+                <ArtifactGroup key={group.run.id} projectId={projectId} group={group} />
+              ))}
             </div>
           )}
         </Panel>
@@ -396,7 +435,10 @@ export function CodexSettingsSurface({ projectId }: SurfaceProps) {
   const [settings, setSettings] = useState<CodexFleetProjectSettings>(emptySettings);
   const [loadedSettings, setLoadedSettings] = useState<CodexFleetProjectSettings>(emptySettings);
   const [worktrees, setWorktrees] = useState<CodexFleetWorktree[]>([]);
-  const api = useMemo(() => new CodexFleetLocalApi({ baseUrl: state.apiUrl, token: state.token || null }), [state.apiUrl, state.token]);
+  const api = useMemo(
+    () => new CodexFleetLocalApi({ baseUrl: state.apiUrl, token: state.token || null }),
+    [state.apiUrl, state.token]
+  );
   const dirty = JSON.stringify(settings) !== JSON.stringify(loadedSettings);
 
   const load = async () => {
@@ -404,7 +446,13 @@ export function CodexSettingsSurface({ projectId }: SurfaceProps) {
     try {
       const local = await ensureCodexFleetLocalConnection();
       if (!local.token) {
-        setState((current) => ({ ...current, apiUrl: local.apiUrl, token: "", busy: true, message: "Reconnecting Codex Fleet..." }));
+        setState((current) => ({
+          ...current,
+          apiUrl: local.apiUrl,
+          token: "",
+          busy: true,
+          message: "Reconnecting Codex Fleet...",
+        }));
         reconnectCurrentCodexSurface(local.apiUrl);
         return;
       }
@@ -424,7 +472,11 @@ export function CodexSettingsSurface({ projectId }: SurfaceProps) {
         setProject(null);
         setUnconfigured(true);
       }
-      setState((current) => ({ ...current, busy: false, message: friendlyError(error, "Codex settings are unavailable.") }));
+      setState((current) => ({
+        ...current,
+        busy: false,
+        message: friendlyError(error, "Codex settings are unavailable."),
+      }));
     }
   };
 
@@ -442,7 +494,11 @@ export function CodexSettingsSurface({ projectId }: SurfaceProps) {
       setLoadedSettings(result.settings);
       setState((current) => ({ ...current, busy: false, message: "Codex settings saved." }));
     } catch (error) {
-      setState((current) => ({ ...current, busy: false, message: friendlyError(error, "Codex settings were not saved.") }));
+      setState((current) => ({
+        ...current,
+        busy: false,
+        message: friendlyError(error, "Codex settings were not saved."),
+      }));
     }
   };
 
@@ -451,12 +507,26 @@ export function CodexSettingsSurface({ projectId }: SurfaceProps) {
   const updateAgentProfile = (role: string, patch: Record<string, unknown>) =>
     setSettings((current) => {
       const profiles = { ...(current.agent_profiles || current.subagents || {}) };
-      profiles[role] = { ...(profiles[role] || { model: current.default_model, reasoning_effort: current.reasoning_effort, sandbox_mode: current.sandbox_mode }), ...patch };
+      profiles[role] = {
+        ...(profiles[role] || {
+          model: current.default_model,
+          reasoning_effort: current.reasoning_effort,
+          sandbox_mode: current.sandbox_mode,
+        }),
+        ...patch,
+      };
       return {
         ...current,
         agent_profiles: profiles,
-        subagents: Object.fromEntries(Object.entries(profiles).map(([key, profile]) => [key, { model: profile.model, reasoning_effort: profile.reasoning_effort, sandbox_mode: profile.sandbox_mode }])),
-        enabled_agent_roles: Object.entries(profiles).filter(([, profile]) => profile.enabled !== false).map(([key]) => key),
+        subagents: Object.fromEntries(
+          Object.entries(profiles).map(([key, profile]) => [
+            key,
+            { model: profile.model, reasoning_effort: profile.reasoning_effort, sandbox_mode: profile.sandbox_mode },
+          ])
+        ),
+        enabled_agent_roles: Object.entries(profiles)
+          .filter(([, profile]) => profile.enabled !== false)
+          .map(([key]) => key),
       };
     });
 
@@ -466,19 +536,44 @@ export function CodexSettingsSurface({ projectId }: SurfaceProps) {
       {unconfigured ? null : (
         <div className="grid gap-5">
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
-            <MetricTile label="Repo folder" value={project?.repo_path || "Not linked"} icon={<FileText className="size-4" />} />
+            <MetricTile
+              label="Repo folder"
+              value={project?.repo_path || "Not linked"}
+              icon={<FileText className="size-4" />}
+            />
             <MetricTile label="Harness" value={project?.harness_status || "Unknown"} icon={<WrenchIcon />} />
-            <MetricTile label="Local API" value={state.token ? "Connected" : "Reconnect needed"} icon={<Network className="size-4" />} tone={state.token ? "good" : "warn"} />
+            <MetricTile
+              label="Local API"
+              value={state.token ? "Connected" : "Reconnect needed"}
+              icon={<Network className="size-4" />}
+              tone={state.token ? "good" : "warn"}
+            />
             <MetricTile label="App Server" value="Production runner" icon={<Bot className="size-4" />} />
-            <MetricTile label="Plane link" value={project?.plane_project_id ? "Linked" : "Unavailable"} icon={<CheckCircle2 className="size-4" />} tone={project?.plane_project_id ? "good" : "warn"} />
+            <MetricTile
+              label="Plane link"
+              value={project?.plane_project_id ? "Linked" : "Unavailable"}
+              icon={<CheckCircle2 className="size-4" />}
+              tone={project?.plane_project_id ? "good" : "warn"}
+            />
           </div>
           <InfoNotice>
-            These settings apply to new or unclaimed work items. Running tasks keep their saved model, reasoning, sandbox, and approval settings.
+            These settings apply to new or unclaimed work items. Running tasks keep their saved model, reasoning,
+            sandbox, and approval settings.
           </InfoNotice>
           <div className="grid gap-5 xl:grid-cols-3">
             <SettingsSection title="Automation" icon={<Sparkles className="size-4" />}>
-              <Select label="Automation mode" value={settings.workflow_mode} onChange={(value) => update({ workflow_mode: value as CodexFleetProjectSettings["workflow_mode"] })} options={[["execute_only", "Execute only"], ["plan_only", "Plan only"], ["plan_execute", "Plan and execute"], ["full_auto", "Full auto"]]} />
-              <label className="flex items-start gap-2 rounded-md border border-custom-border-200 bg-custom-background-100 px-3 py-2 text-xs text-custom-text-300">
+              <Select
+                label="Automation mode"
+                value={settings.workflow_mode}
+                onChange={(value) => update({ workflow_mode: value as CodexFleetProjectSettings["workflow_mode"] })}
+                options={[
+                  ["execute_only", "Execute only"],
+                  ["plan_only", "Plan only"],
+                  ["plan_execute", "Plan and execute"],
+                  ["full_auto", "Full auto"],
+                ]}
+              />
+              <label className="border-custom-border-200 bg-custom-background-100 text-xs text-custom-text-300 flex items-start gap-2 rounded-md border px-3 py-2">
                 <input
                   type="checkbox"
                   className="mt-0.5"
@@ -487,26 +582,61 @@ export function CodexSettingsSurface({ projectId }: SurfaceProps) {
                 />
                 <span>
                   Enable subagents
-                  <span className="block text-custom-text-400">Required for Full auto; Codex Fleet still runs only roles needed for the task.</span>
+                  <span className="text-custom-text-400 block">
+                    Required for Full auto; Codex Fleet still runs only roles needed for the task.
+                  </span>
                 </span>
               </label>
-              <NumberField label="Max parallel agents" value={settings.max_parallel_agents} onChange={(value) => update({ max_parallel_agents: value })} />
-              <NumberField label="Max depth" value={settings.max_depth} onChange={(value) => update({ max_depth: value })} />
+              <NumberField
+                label="Max parallel agents"
+                value={settings.max_parallel_agents}
+                onChange={(value) => update({ max_parallel_agents: value })}
+              />
+              <NumberField
+                label="Max depth"
+                value={settings.max_depth}
+                onChange={(value) => update({ max_depth: value })}
+              />
             </SettingsSection>
             <SettingsSection title="Model" icon={<Bot className="size-4" />}>
-              <Field label="Default model" value={settings.default_model} onChange={(value) => update({ default_model: value })} />
-              <Select label="Reasoning" value={settings.reasoning_effort} onChange={(value) => update({ reasoning_effort: value })} options={["low", "medium", "high", "xhigh"]} />
+              <Field
+                label="Default model"
+                value={settings.default_model}
+                onChange={(value) => update({ default_model: value })}
+              />
+              <Select
+                label="Reasoning"
+                value={settings.reasoning_effort}
+                onChange={(value) => update({ reasoning_effort: value })}
+                options={["low", "medium", "high", "xhigh"]}
+              />
             </SettingsSection>
             <SettingsSection title="Safety" icon={<Shield className="size-4" />}>
-              <Select label="Sandbox" value={settings.sandbox_mode} onChange={(value) => update({ sandbox_mode: value })} options={["workspace-write", "read-only", "danger-full-access"]} />
-              <Select label="Approval" value={settings.approval_policy} onChange={(value) => update({ approval_policy: value })} options={["never", "on-request", "untrusted"]} />
+              <Select
+                label="Sandbox"
+                value={settings.sandbox_mode}
+                onChange={(value) => update({ sandbox_mode: value })}
+                options={["workspace-write", "read-only", "danger-full-access"]}
+              />
+              <Select
+                label="Approval"
+                value={settings.approval_policy}
+                onChange={(value) => update({ approval_policy: value })}
+                options={["never", "on-request", "untrusted"]}
+              />
             </SettingsSection>
           </div>
-          <Panel title="Agent profiles" action={<span className="text-xs text-custom-text-400">{Object.keys(agentProfiles).length} roles</span>}>
+          <Panel
+            title="Agent profiles"
+            action={<span className="text-xs text-custom-text-400">{Object.keys(agentProfiles).length} roles</span>}
+          >
             <div className="grid gap-2">
               {Object.entries(agentProfiles).map(([role, profile]) => (
-                <div key={role} className="grid gap-2 rounded-md border border-custom-border-200 bg-custom-background-100 p-3 lg:grid-cols-[minmax(160px,1fr)_160px_140px_160px]">
-                  <label className="flex items-start gap-2 text-xs text-custom-text-300">
+                <div
+                  key={role}
+                  className="border-custom-border-200 bg-custom-background-100 grid gap-2 rounded-md border p-3 lg:grid-cols-[minmax(160px,1fr)_160px_140px_160px]"
+                >
+                  <label className="text-xs text-custom-text-300 flex items-start gap-2">
                     <input
                       type="checkbox"
                       className="mt-1"
@@ -514,36 +644,69 @@ export function CodexSettingsSurface({ projectId }: SurfaceProps) {
                       onChange={(event) => updateAgentProfile(role, { enabled: event.target.checked })}
                     />
                     <span>
-                      <span className="block font-semibold text-custom-text-100">{agentLabel(role)}</span>
-                      <span className="block text-custom-text-400">{role === "quality_reviewer" ? "Harness, build, and token/context quality." : role === "test_reviewer" ? "Preview, screenshots, video, and test proof." : role === "security_reviewer" ? "Security-sensitive changes only." : "Role-specific Codex session."}</span>
+                      <span className="text-custom-text-100 block font-semibold">{agentLabel(role)}</span>
+                      <span className="text-custom-text-400 block">
+                        {role === "quality_reviewer"
+                          ? "Harness, build, and token/context quality."
+                          : role === "test_reviewer"
+                            ? "Preview, screenshots, video, and test proof."
+                            : role === "security_reviewer"
+                              ? "Security-sensitive changes only."
+                              : "Role-specific Codex session."}
+                      </span>
                     </span>
                   </label>
-                  <Field label="Model" value={String(profile.model || settings.default_model)} onChange={(value) => updateAgentProfile(role, { model: value })} />
-                  <Select label="Reasoning" value={String(profile.reasoning_effort || settings.reasoning_effort)} onChange={(value) => updateAgentProfile(role, { reasoning_effort: value })} options={["low", "medium", "high", "xhigh"]} />
-                  <Select label="Sandbox" value={String(profile.sandbox_mode || settings.sandbox_mode)} onChange={(value) => updateAgentProfile(role, { sandbox_mode: value })} options={["workspace-write", "read-only"]} />
+                  <Field
+                    label="Model"
+                    value={String(profile.model || settings.default_model)}
+                    onChange={(value) => updateAgentProfile(role, { model: value })}
+                  />
+                  <Select
+                    label="Reasoning"
+                    value={String(profile.reasoning_effort || settings.reasoning_effort)}
+                    onChange={(value) => updateAgentProfile(role, { reasoning_effort: value })}
+                    options={["low", "medium", "high", "xhigh"]}
+                  />
+                  <Select
+                    label="Sandbox"
+                    value={String(profile.sandbox_mode || settings.sandbox_mode)}
+                    onChange={(value) => updateAgentProfile(role, { sandbox_mode: value })}
+                    options={["workspace-write", "read-only"]}
+                  />
                 </div>
               ))}
             </div>
           </Panel>
           <Panel title="Harness" action={<StatusPill status={project?.harness_status || "unknown"} />}>
-            <div className="grid gap-2 text-sm text-custom-text-300">
+            <div className="text-sm text-custom-text-300 grid gap-2">
               <CompactDataRow label="Repo" value={project?.repo_path || "Not linked"} />
               <CompactDataRow label="Status" value={project?.harness_status || "Unknown"} />
-              <CompactDataRow label="Last doctor result" value="Run doctor from the local CLI for detailed harness diagnostics." />
+              <CompactDataRow
+                label="Last doctor result"
+                value="Run doctor from the local CLI for detailed harness diagnostics."
+              />
             </div>
           </Panel>
-          <Panel title="Worktrees" action={<span className="text-xs text-custom-text-400">{worktrees.length} tracked</span>}>
+          <Panel
+            title="Worktrees"
+            action={<span className="text-xs text-custom-text-400">{worktrees.length} tracked</span>}
+          >
             {worktrees.length ? (
               <div className="grid gap-2">
                 {worktrees.map((worktree) => (
-                  <div key={`${worktree.task_id}-${worktree.path}`} className="grid gap-2 rounded-md border border-custom-border-200 bg-custom-background-100 p-3 md:grid-cols-[120px_160px_1fr]">
+                  <div
+                    key={`${worktree.task_id}-${worktree.path}`}
+                    className="border-custom-border-200 bg-custom-background-100 grid gap-2 rounded-md border p-3 md:grid-cols-[120px_160px_1fr]"
+                  >
                     <div>
                       <p className="font-mono text-sm text-custom-text-100">{worktree.task_key}</p>
                       <AgentBadge role={worktree.role} />
                     </div>
                     <div>
                       <StatusPill status={worktree.status} />
-                      <p className="mt-2 text-xs text-custom-text-400">{worktree.exists ? "Exists" : "Missing on disk"}</p>
+                      <p className="text-xs text-custom-text-400 mt-2">
+                        {worktree.exists ? "Exists" : "Missing on disk"}
+                      </p>
                     </div>
                     <div className="min-w-0">
                       <CopyableCode label="Branch" value={worktree.branch || "Unavailable"} />
@@ -553,12 +716,25 @@ export function CodexSettingsSurface({ projectId }: SurfaceProps) {
                 ))}
               </div>
             ) : (
-              <EmptyState icon={<Archive className="size-5" />} title="No active worktrees" body="Agent worktrees appear here while work is waiting for review or delivery. They are cleaned up after delivery completion." />
+              <EmptyState
+                icon={<Archive className="size-5" />}
+                title="No active worktrees"
+                body="Agent worktrees appear here while work is waiting for review or delivery. They are cleaned up after delivery completion."
+              />
             )}
           </Panel>
           <div className="cf-settings-footer">
-            {dirty ? <span className="text-xs text-amber-400">Unsaved changes</span> : <span className="text-xs text-custom-text-400">Settings are saved</span>}
-            <button type="button" className="cf-button-secondary" disabled={state.busy || !dirty} onClick={() => setSettings(loadedSettings)}>
+            {dirty ? (
+              <span className="text-xs text-amber-400">Unsaved changes</span>
+            ) : (
+              <span className="text-xs text-custom-text-400">Settings are saved</span>
+            )}
+            <button
+              type="button"
+              className="cf-button-secondary"
+              disabled={state.busy || !dirty}
+              onClick={() => setSettings(loadedSettings)}
+            >
               Reset
             </button>
             <button type="button" className="cf-button" disabled={state.busy || !state.token || !dirty} onClick={save}>
@@ -581,18 +757,38 @@ function useFleetData(projectId: string, surface: string) {
     try {
       const local = await ensureCodexFleetLocalConnection();
       if (!local.token) {
-        setState((current) => ({ ...current, apiUrl: local.apiUrl, token: "", busy: true, message: "Reconnecting Codex Fleet..." }));
+        setState((current) => ({
+          ...current,
+          apiUrl: local.apiUrl,
+          token: "",
+          busy: true,
+          message: "Reconnecting Codex Fleet...",
+        }));
         reconnectCurrentCodexSurface(local.apiUrl);
         return;
       }
       const api = new CodexFleetLocalApi({ baseUrl: local.apiUrl, token: local.token || null });
       const logsResult = await api.fleetLogs(projectId);
       if (logsResult.fleet_logs?.linked === false) {
-        setData({ dashboard: {}, logs: logsResult.fleet_logs as unknown as Record<string, unknown>, runs: [], unconfigured: true });
-        setState({ apiUrl: local.apiUrl, token: local.token, busy: false, message: String(logsResult.fleet_logs.message || "Codex is not configured for this project yet."), session: local.session });
+        setData({
+          dashboard: {},
+          logs: logsResult.fleet_logs as unknown as Record<string, unknown>,
+          runs: [],
+          unconfigured: true,
+        });
+        setState({
+          apiUrl: local.apiUrl,
+          token: local.token,
+          busy: false,
+          message: String(logsResult.fleet_logs.message || "Codex is not configured for this project yet."),
+          session: local.session,
+        });
         return;
       }
-      const [dashboardResult, runsResult] = await Promise.all([api.fleetDashboard(projectId), api.runs({ plane_project_id: projectId })]);
+      const [dashboardResult, runsResult] = await Promise.all([
+        api.fleetDashboard(projectId),
+        api.runs({ plane_project_id: projectId }),
+      ]);
       const dashboardRuns = records(dashboardResult.dashboard?.runs) as unknown as CodexFleetRun[];
       const runs = runsResult.runs?.length ? runsResult.runs : dashboardRuns;
       setData({
@@ -607,7 +803,13 @@ function useFleetData(projectId: string, surface: string) {
         !local.session?.build || local.session.build !== EXPECTED_API_BUILD
           ? "Codex Fleet daemon is stale. Restart with make stop && make up."
           : `${surface} loaded.`;
-      setState({ apiUrl: local.apiUrl, token: local.token, busy: false, message: staleMessage, session: local.session });
+      setState({
+        apiUrl: local.apiUrl,
+        token: local.token,
+        busy: false,
+        message: staleMessage,
+        session: local.session,
+      });
     } catch (error) {
       if (error instanceof CodexFleetLocalApiError && error.code === "codex_not_configured") {
         setData({ dashboard: {}, logs: {}, runs: [], unconfigured: true });
@@ -651,17 +853,30 @@ function useFleetData(projectId: string, surface: string) {
   return { state, data, reload };
 }
 
-function ConfigureCodexPanel({ projectId, state, onConfigured }: { projectId: string; state: LoadState; onConfigured: () => void }) {
+function ConfigureCodexPanel({
+  projectId,
+  state,
+  onConfigured,
+}: {
+  projectId: string;
+  state: LoadState;
+  onConfigured: () => void;
+}) {
   const [mode, setMode] = useState<"create_new" | "add_existing">("create_new");
   const [name, setName] = useState("Codex project");
   const [folder, setFolder] = useState("");
   const [slug, setSlug] = useState("codex-project");
   const [projectType, setProjectType] = useState<"blank" | "simple-web" | "node-next" | "python">("node-next");
-  const [workflowMode, setWorkflowMode] = useState<"execute_only" | "plan_only" | "plan_execute" | "full_auto">("plan_execute");
+  const [workflowMode, setWorkflowMode] = useState<"execute_only" | "plan_only" | "plan_execute" | "full_auto">(
+    "plan_execute"
+  );
   const [message, setMessage] = useState("Choose where Codex should work for this Plane project.");
   const [busy, setBusy] = useState(false);
 
-  const api = useMemo(() => new CodexFleetLocalApi({ baseUrl: state.apiUrl, token: state.token || null }), [state.apiUrl, state.token]);
+  const api = useMemo(
+    () => new CodexFleetLocalApi({ baseUrl: state.apiUrl, token: state.token || null }),
+    [state.apiUrl, state.token]
+  );
 
   const chooseFolder = async () => {
     if (!state.token) {
@@ -719,42 +934,92 @@ function ConfigureCodexPanel({ projectId, state, onConfigured }: { projectId: st
     typeof window === "undefined" ? "codex-fleet/dashboard" : window.location.pathname.replace(/^\/+/, "");
 
   return (
-    <section className="rounded-lg border border-custom-primary-100/40 bg-custom-primary-100/10 p-5">
+    <section className="border-custom-primary-100/40 bg-custom-primary-100/10 rounded-lg border p-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="max-w-2xl">
           <div className="flex items-center gap-2">
-            <span className="grid size-8 place-items-center rounded-md bg-custom-primary-100 text-white"><Settings className="size-4" /></span>
-            <h2 className="text-lg font-semibold text-custom-text-100">Configure Codex Fleet for this project</h2>
+            <span className="bg-custom-primary-100 grid size-8 place-items-center rounded-md text-white">
+              <Settings className="size-4" />
+            </span>
+            <h2 className="text-lg text-custom-text-100 font-semibold">Configure Codex Fleet for this project</h2>
           </div>
-          <p className="mt-2 text-sm leading-6 text-custom-text-300">
-            Connect this Plane project to a local repo. Until this is configured, Codex controls and agent pages stay locked so work cannot run in the wrong folder.
+          <p className="text-sm text-custom-text-300 mt-2 leading-6">
+            Connect this Plane project to a local repo. Until this is configured, Codex controls and agent pages stay
+            locked so work cannot run in the wrong folder.
           </p>
         </div>
         {!state.token ? (
-          <a className="rounded-md bg-custom-primary-100 px-3 py-2 text-sm font-semibold text-white" href={new CodexFleetLocalApi({ baseUrl: state.apiUrl, token: null }).connectUrl(reconnectTarget)}>
+          <a
+            className="bg-custom-primary-100 text-sm rounded-md px-3 py-2 font-semibold text-white"
+            href={new CodexFleetLocalApi({ baseUrl: state.apiUrl, token: null }).connectUrl(reconnectTarget)}
+          >
             Reconnect Codex Fleet
           </a>
-        ) : <StatusPill status="Connected" />}
+        ) : (
+          <StatusPill status="Connected" />
+        )}
       </div>
       <div className="mt-5 grid gap-4 lg:grid-cols-3">
-        <Select label="Setup" value={mode} onChange={(value) => setMode(value as "create_new" | "add_existing")} options={[["create_new", "Create new repo"], ["add_existing", "Add existing repo"]]} />
+        <Select
+          label="Setup"
+          value={mode}
+          onChange={(value) => setMode(value as "create_new" | "add_existing")}
+          options={[
+            ["create_new", "Create new repo"],
+            ["add_existing", "Add existing repo"],
+          ]}
+        />
         <Field label="Project name" value={name} onChange={setName} />
         {mode === "create_new" ? <Field label="Repo folder name" value={slug} onChange={setSlug} /> : null}
-        {mode === "create_new" ? <Select label="Starter type" value={projectType} onChange={(value) => setProjectType(value as typeof projectType)} options={["blank", "simple-web", "node-next", "python"]} /> : null}
-        <Select label="Automation mode" value={workflowMode} onChange={(value) => setWorkflowMode(value as typeof workflowMode)} options={[["execute_only", "Execute only"], ["plan_only", "Plan only"], ["plan_execute", "Plan and execute"], ["full_auto", "Full auto"]]} />
+        {mode === "create_new" ? (
+          <Select
+            label="Starter type"
+            value={projectType}
+            onChange={(value) => setProjectType(value as typeof projectType)}
+            options={["blank", "simple-web", "node-next", "python"]}
+          />
+        ) : null}
+        <Select
+          label="Automation mode"
+          value={workflowMode}
+          onChange={(value) => setWorkflowMode(value as typeof workflowMode)}
+          options={[
+            ["execute_only", "Execute only"],
+            ["plan_only", "Plan only"],
+            ["plan_execute", "Plan and execute"],
+            ["full_auto", "Full auto"],
+          ]}
+        />
       </div>
       <div className="mt-4 grid gap-2">
         <div className="flex flex-wrap items-center gap-3">
-          <button type="button" className="h-9 rounded-md border border-custom-border-200 bg-custom-background-100 px-3 text-sm font-medium text-custom-text-100 disabled:opacity-50" disabled={busy || !state.token} onClick={chooseFolder}>
+          <button
+            type="button"
+            className="border-custom-border-200 bg-custom-background-100 text-sm text-custom-text-100 h-9 rounded-md border px-3 font-medium disabled:opacity-50"
+            disabled={busy || !state.token}
+            onClick={chooseFolder}
+          >
             {mode === "create_new" ? "Choose parent folder" : "Choose repo folder"}
           </button>
-          {!state.token ? <span className="text-xs text-amber-300">Reconnect Codex Fleet to enable folder picking.</span> : null}
+          {!state.token ? (
+            <span className="text-xs text-amber-300">Reconnect Codex Fleet to enable folder picking.</span>
+          ) : null}
         </div>
-        <input className="h-9 rounded-md border border-custom-border-200 bg-custom-background-100 px-2 text-sm text-custom-text-100 outline-none focus:border-custom-primary-100" value={folder} onChange={(event) => setFolder(event.target.value)} placeholder={mode === "create_new" ? "/path/to/parent/folder" : "/path/to/existing/repo"} />
+        <input
+          className="border-custom-border-200 bg-custom-background-100 text-sm text-custom-text-100 focus:border-custom-primary-100 h-9 rounded-md border px-2 outline-none"
+          value={folder}
+          onChange={(event) => setFolder(event.target.value)}
+          placeholder={mode === "create_new" ? "/path/to/parent/folder" : "/path/to/existing/repo"}
+        />
       </div>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-custom-text-300">{message}</p>
-        <button type="button" className="h-9 rounded-md bg-custom-primary-100 px-4 text-sm font-semibold text-white disabled:opacity-50" disabled={busy || !state.token} onClick={configure}>
+        <button
+          type="button"
+          className="bg-custom-primary-100 text-sm h-9 rounded-md px-4 font-semibold text-white disabled:opacity-50"
+          disabled={busy || !state.token}
+          onClick={configure}
+        >
           {busy ? "Configuring..." : "Configure Codex"}
         </button>
       </div>
@@ -762,13 +1027,46 @@ function ConfigureCodexPanel({ projectId, state, onConfigured }: { projectId: st
   );
 }
 
-function SurfaceShell({ icon, title, state, children, onRefresh }: { icon: React.ReactNode; title: string; state: LoadState; children: React.ReactNode; onRefresh: () => void }) {
-  return <CockpitShell icon={icon} title={title} state={state} onRefresh={onRefresh}>{children}</CockpitShell>;
+function SurfaceShell({
+  icon,
+  title,
+  state,
+  children,
+  onRefresh,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  state: LoadState;
+  children: React.ReactNode;
+  onRefresh: () => void;
+}) {
+  return (
+    <CockpitShell icon={icon} title={title} state={state} onRefresh={onRefresh}>
+      {children}
+    </CockpitShell>
+  );
 }
 
-function CockpitShell({ icon, title, state, children, onRefresh }: { icon: React.ReactNode; title: string; state: LoadState; children: React.ReactNode; onRefresh: () => void }) {
-  const connectionStatus = state.token ? "Connected" : state.message.toLowerCase().includes("unavailable") ? "Local API down" : "Reconnect needed";
-  const shouldShowBanner = state.busy || !state.token || /error|failed|unavailable|configure|reconnect|stale/i.test(state.message);
+function CockpitShell({
+  icon,
+  title,
+  state,
+  children,
+  onRefresh,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  state: LoadState;
+  children: React.ReactNode;
+  onRefresh: () => void;
+}) {
+  const connectionStatus = state.token
+    ? "Connected"
+    : state.message.toLowerCase().includes("unavailable")
+      ? "Local API down"
+      : "Reconnect needed";
+  const shouldShowBanner =
+    state.busy || !state.token || /error|failed|unavailable|configure|reconnect|stale/i.test(state.message);
   return (
     <div className="cf-cockpit h-full overflow-auto">
       <div className="cf-shell">
@@ -799,7 +1097,12 @@ function CockpitShell({ icon, title, state, children, onRefresh }: { icon: React
 
 function ConnectionBanner({ state }: { state: LoadState }) {
   const message = state.message.toLowerCase();
-  const tone = message.includes("error") || message.includes("failed") || message.includes("unavailable") ? "bad" : message.includes("stale") || !state.token ? "warn" : "good";
+  const tone =
+    message.includes("error") || message.includes("failed") || message.includes("unavailable")
+      ? "bad"
+      : message.includes("stale") || !state.token
+        ? "warn"
+        : "good";
   const Icon = tone === "bad" ? AlertCircle : tone === "good" ? CheckCircle2 : Clock3;
   return (
     <div className={`cf-banner cf-banner-${tone}`}>
@@ -809,9 +1112,26 @@ function ConnectionBanner({ state }: { state: LoadState }) {
   );
 }
 
-function IconButton({ label, disabled, onClick, children }: { label: string; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
+function IconButton({
+  label,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  disabled?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
   return (
-    <button type="button" className="cf-icon-button" aria-label={label} title={label} disabled={disabled} onClick={onClick}>
+    <button
+      type="button"
+      className="cf-icon-button"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
       {children}
     </button>
   );
@@ -819,13 +1139,21 @@ function IconButton({ label, disabled, onClick, children }: { label: string; dis
 
 function CommandCenter({ dashboard, proof }: { dashboard: ProjectDashboardView; proof: ProofPackView }) {
   const hasBlocker = dashboard.blocker !== "No current blocker";
-  const stateTone = hasBlocker ? "bad" : dashboard.latestRunState === "No runs yet" ? "warn" : ["Done", "Completed", "Human Review"].includes(dashboard.latestRunState) ? "good" : "info";
+  const stateTone = hasBlocker
+    ? "bad"
+    : dashboard.latestRunState === "No runs yet"
+      ? "warn"
+      : ["Done", "Completed", "Needs Human Input"].includes(dashboard.latestRunState)
+        ? "good"
+        : "info";
   return (
     <section className="cf-hero">
       <div>
         <p className="cf-project-kicker">Codex project</p>
         <h2 className="cf-project-name">{dashboard.projectName}</h2>
-        <p className="cf-path" title={dashboard.repoPath}>{formatPath(dashboard.repoPath)}</p>
+        <p className="cf-path" title={dashboard.repoPath}>
+          {formatPath(dashboard.repoPath)}
+        </p>
         <div className="cf-summary-grid">
           <SummaryItem label="Workflow" value={dashboard.workflowMode} icon={<Sparkles className="size-4" />} />
           <SummaryItem label="Model" value={dashboard.model} icon={<Bot className="size-4" />} />
@@ -840,7 +1168,9 @@ function CommandCenter({ dashboard, proof }: { dashboard: ProjectDashboardView; 
             <span className="cf-label">{hasBlocker ? "Needs attention" : "Current state"}</span>
           </div>
           <h3 className="cf-state-title">{hasBlocker ? "Blocked" : dashboard.latestRunState}</h3>
-          <p className="cf-next-action">{hasBlocker ? nextActionForBlocker(dashboard.blocker) : nextActionForState(dashboard.latestRunState, proof)}</p>
+          <p className="cf-next-action">
+            {hasBlocker ? nextActionForBlocker(dashboard.blocker) : nextActionForState(dashboard.latestRunState, proof)}
+          </p>
         </div>
         <div className="cf-summary-grid">
           <SummaryItem label="Agents" value={String(dashboard.activeAgents)} />
@@ -848,7 +1178,7 @@ function CommandCenter({ dashboard, proof }: { dashboard: ProjectDashboardView; 
           <SummaryItem label="Artifacts" value={String(dashboard.artifactCount)} />
           <SummaryItem label="Tokens" value={dashboard.tokenUsage} />
         </div>
-        {hasBlocker ? <p className="mt-3 text-sm leading-6">{dashboard.blocker}</p> : null}
+        {hasBlocker ? <p className="text-sm mt-3 leading-6">{dashboard.blocker}</p> : null}
       </div>
     </section>
   );
@@ -858,7 +1188,14 @@ function ProofPackCard({ proof }: { proof: ProofPackView }) {
   const hasPreview = proof.previewUrl !== "Unavailable";
   const hasVideo = proof.videoUrl !== "Unavailable" || proof.videoPath !== "Unavailable";
   const hasLogs = proof.proofLogPaths.length > 0;
-  const statusTone = proof.status === "passed" ? "good" : proof.status === "failed" ? "bad" : proof.status === "running" ? "info" : "warn";
+  const statusTone =
+    proof.status === "passed"
+      ? "good"
+      : proof.status === "failed"
+        ? "bad"
+        : proof.status === "running"
+          ? "info"
+          : "warn";
   return (
     <section className={`cf-proof cf-state-${statusTone}`}>
       <div className="cf-proof-main">
@@ -874,11 +1211,23 @@ function ProofPackCard({ proof }: { proof: ProofPackView }) {
               ? "CLI proof logs are attached for this non-browser run."
               : "Proof summary is attached; no runnable browser or CLI target was detected."}
         </p>
-        {proof.proofWarning !== "Unavailable" ? <p className="mt-2 text-sm text-amber-200">{proof.proofWarning}</p> : null}
+        {proof.proofWarning !== "Unavailable" ? (
+          <p className="text-sm text-amber-200 mt-2">{proof.proofWarning}</p>
+        ) : null}
         <div className="mt-3 flex flex-wrap gap-2">
-          {hasPreview ? <a className="cf-button" href={proof.previewUrl} target="_blank" rel="noreferrer">Open Preview</a> : null}
-          {proof.videoUrl !== "Unavailable" ? <a className="cf-button" href={proof.videoUrl} target="_blank" rel="noreferrer">Play Video</a> : null}
-          {proof.videoUrl === "Unavailable" && proof.videoPath !== "Unavailable" ? <CopyableCode label="Video path" value={proof.videoPath} /> : null}
+          {hasPreview ? (
+            <a className="cf-button" href={proof.previewUrl} target="_blank" rel="noreferrer">
+              Open Preview
+            </a>
+          ) : null}
+          {proof.videoUrl !== "Unavailable" ? (
+            <a className="cf-button" href={proof.videoUrl} target="_blank" rel="noreferrer">
+              Play Video
+            </a>
+          ) : null}
+          {proof.videoUrl === "Unavailable" && proof.videoPath !== "Unavailable" ? (
+            <CopyableCode label="Video path" value={proof.videoPath} />
+          ) : null}
         </div>
       </div>
       <div className="cf-proof-grid">
@@ -893,7 +1242,9 @@ function ProofPackCard({ proof }: { proof: ProofPackView }) {
       <div className="cf-proof-details">
         <CopyableCode label="Branch" value={proof.branch} />
         <CopyableCode label="Worktree" value={proof.worktree} />
-        {proof.proofLogPaths.map((path) => <CopyableCode key={path} label="Proof log" value={path} />)}
+        {proof.proofLogPaths.map((path) => (
+          <CopyableCode key={path} label="Proof log" value={path} />
+        ))}
       </div>
     </section>
   );
@@ -904,7 +1255,11 @@ function TaskGraph({ nodes }: { nodes: TaskGraphNodeView[] }) {
   return (
     <Panel title="Task flow" action={<span className="cf-mini">{nodes.length} nodes</span>}>
       {nodes.length === 0 ? (
-        <EmptyState icon={<Network className="size-5" />} title="No task graph yet" body="A configured Ready parent will create planner and child task nodes here." />
+        <EmptyState
+          icon={<Network className="size-5" />}
+          title="No task graph yet"
+          body="A configured Ready parent will create planner and child task nodes here."
+        />
       ) : (
         <div className="cf-flow">
           {lanes.map((lane) => (
@@ -913,27 +1268,44 @@ function TaskGraph({ nodes }: { nodes: TaskGraphNodeView[] }) {
                 <span className={`cf-role-dot ${roleClass(lane.role)}`} />
                 <span>{lane.title}</span>
               </div>
-              {lane.nodes.length ? lane.nodes.map((node) => (
-                <div key={node.id} className={`cf-node ${roleClass(node.role)}`}>
-                  <div className="cf-inline justify-between">
-                    <span className="cf-node-key" title={node.id}>{shortIdentifier(node.key)}</span>
-                    <RunStatusPill status={node.runStatus || node.state} />
+              {lane.nodes.length ? (
+                lane.nodes.map((node) => (
+                  <div key={node.id} className={`cf-node ${roleClass(node.role)}`}>
+                    <div className="cf-inline justify-between">
+                      <span className="cf-node-key" title={node.id}>
+                        {shortIdentifier(node.key)}
+                      </span>
+                      <RunStatusPill status={node.runStatus || node.state} />
+                    </div>
+                    <div className="mt-2">
+                      <RoleBadge role={node.role} />
+                      {node.legacy ? (
+                        <span className="ml-2">
+                          <StatusChip status="Legacy runner" />
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="cf-node-meta">
+                      <CompactDataRow label="Workflow" value={node.workflow} />
+                      <CompactDataRow label="Parent" value={shortIdentifier(node.parent)} />
+                      <CompactDataRow label="Depth" value={node.depth} />
+                    </div>
+                    <ExpandableRawPayload
+                      label="Details"
+                      payload={{
+                        id: node.id,
+                        key: node.key,
+                        parent: node.parent,
+                        workflow: node.workflow,
+                        state: node.state,
+                      }}
+                    />
                   </div>
-                  <div className="mt-2">
-                    <RoleBadge role={node.role} />
-                    {node.legacy ? <span className="ml-2"><StatusChip status="Legacy runner" /></span> : null}
-                  </div>
-                  <div className="cf-node-meta">
-                    <CompactDataRow label="Workflow" value={node.workflow} />
-                    <CompactDataRow label="Parent" value={shortIdentifier(node.parent)} />
-                    <CompactDataRow label="Depth" value={node.depth} />
-                  </div>
-                  <ExpandableRawPayload label="Details" payload={{ id: node.id, key: node.key, parent: node.parent, workflow: node.workflow, state: node.state }} />
-                </div>
-              )) : (
+                ))
+              ) : (
                 <div className={`cf-node ${roleClass(lane.role)}`}>
                   <RoleBadge role={lane.role} />
-                  <p className="mt-3 text-xs text-custom-text-400">{lane.empty}</p>
+                  <p className="text-xs text-custom-text-400 mt-3">{lane.empty}</p>
                 </div>
               )}
             </div>
@@ -954,7 +1326,11 @@ function AgentRunBoard({ runs, onOpenChat }: { runs: CodexFleetRun[]; onOpenChat
   return (
     <Panel title="Agent chats" action={<span className="cf-mini">{roles.length} agents with runs</span>}>
       {roles.length === 0 ? (
-        <EmptyState icon={<MessageSquare className="size-5" />} title="No agent chats yet" body="When Planner, Implementer, Quality Reviewer, Test Agent, or Delivery Manager runs, their chat will be available here." />
+        <EmptyState
+          icon={<MessageSquare className="size-5" />}
+          title="No agent chats yet"
+          body="When Planner, Implementer, Quality Reviewer, Test Agent, or Delivery Manager runs, their chat will be available here."
+        />
       ) : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {roles.map((role) => {
@@ -972,8 +1348,12 @@ function AgentRunBoard({ runs, onOpenChat }: { runs: CodexFleetRun[]; onOpenChat
                   <CompactDataRow label="Latest" value={row.latestEvent} />
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button type="button" className="cf-button" onClick={() => onOpenChat(run)}>Open Chat</button>
-                  <button type="button" className="cf-button-secondary" onClick={() => onOpenChat(run)}>Artifacts</button>
+                  <button type="button" className="cf-button" onClick={() => onOpenChat(run)}>
+                    Open Chat
+                  </button>
+                  <button type="button" className="cf-button-secondary" onClick={() => onOpenChat(run)}>
+                    Artifacts
+                  </button>
                 </div>
               </div>
             );
@@ -989,7 +1369,11 @@ function AgentActivity({ events, runs }: { events: Record<string, unknown>[]; ru
   return (
     <Panel title="Agent timeline" action={<span className="cf-mini">{timeline.length} events</span>}>
       {timeline.length === 0 ? (
-        <EmptyState icon={<MessageSquare className="size-5" />} title="No activity yet" body="Planner, implementer, reviewer, and delivery events will appear here as Codex Fleet works." />
+        <EmptyState
+          icon={<MessageSquare className="size-5" />}
+          title="No activity yet"
+          body="Planner, implementer, reviewer, and delivery events will appear here as Codex Fleet works."
+        />
       ) : (
         <div className="cf-timeline">
           {timeline.map((event) => (
@@ -1015,17 +1399,21 @@ function NeedsAttention({ runs }: { runs: RunRowView[] }) {
   return (
     <Panel title="Needs attention" action={<span className="text-xs text-custom-text-400">{runs.length} items</span>}>
       {runs.length === 0 ? (
-        <EmptyState icon={<CheckCircle2 className="size-5" />} title="No current blocker" body="Blocked, failed, rework, and needs-input runs will appear here with the next action." />
+        <EmptyState
+          icon={<CheckCircle2 className="size-5" />}
+          title="No current blocker"
+          body="Blocked, failed, rework, and needs-input runs will appear here with the next action."
+        />
       ) : (
         <div className="grid gap-2">
           {runs.map((run) => (
-            <div key={run.id} className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3">
+            <div key={run.id} className="border-amber-500/30 bg-amber-500/10 rounded-md border p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <AgentBadge role={run.role} />
                 <span className="font-mono text-sm text-custom-text-100">{run.task}</span>
                 <RunStatusPill status={run.status} />
               </div>
-              <p className="mt-2 text-sm text-amber-100">{run.blocker}</p>
+              <p className="text-sm text-amber-100 mt-2">{run.blocker}</p>
             </div>
           ))}
         </div>
@@ -1038,7 +1426,11 @@ function RecentRuns({ runs }: { runs: RunRowView[] }) {
   return (
     <Panel title="Recent runs" action={<span className="text-xs text-custom-text-400">{runs.length} shown</span>}>
       {runs.length === 0 ? (
-        <EmptyState icon={<PlayCircle className="size-5" />} title="No runs yet" body="Move a configured work item to Ready to create the first run." />
+        <EmptyState
+          icon={<PlayCircle className="size-5" />}
+          title="No runs yet"
+          body="Move a configured work item to Ready to create the first run."
+        />
       ) : (
         <div className="grid gap-2">
           {runs.map((run) => (
@@ -1050,18 +1442,32 @@ function RecentRuns({ runs }: { runs: RunRowView[] }) {
   );
 }
 
-function RecentArtifacts({ projectId, groups, runsExist }: { projectId: string; groups: ArtifactGroupView[]; runsExist: boolean }) {
+function RecentArtifacts({
+  projectId,
+  groups,
+  runsExist,
+}: {
+  projectId: string;
+  groups: ArtifactGroupView[];
+  runsExist: boolean;
+}) {
   return (
     <Panel title="Recent artifacts" action={<span className="text-xs text-custom-text-400">{groups.length} runs</span>}>
       {groups.length === 0 ? (
         <EmptyState
           icon={<Archive className="size-5" />}
           title={runsExist ? "Runs exist, but no artifacts were attached" : "No artifacts yet"}
-          body={runsExist ? "Artifact capture should attach transcripts, summaries, logs, screenshots, or changed-file manifests for future runs." : "Artifacts will appear after agents produce transcripts, logs, summaries, or reports."}
+          body={
+            runsExist
+              ? "Artifact capture should attach transcripts, summaries, logs, screenshots, or changed-file manifests for future runs."
+              : "Artifacts will appear after agents produce transcripts, logs, summaries, or reports."
+          }
         />
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
-          {groups.map((group) => <ArtifactGroup key={group.run.id} projectId={projectId} group={group} compact />)}
+          {groups.map((group) => (
+            <ArtifactGroup key={group.run.id} projectId={projectId} group={group} compact />
+          ))}
         </div>
       )}
     </Panel>
@@ -1072,7 +1478,11 @@ function ActiveAgentsStrip({ agents }: { agents: AgentSessionView[] }) {
   return (
     <Panel title="Active now" action={<span className="cf-mini">{agents.length} running</span>}>
       {agents.length === 0 ? (
-        <EmptyState icon={<Bot className="size-5" />} title="No active agents" body="Running App Server sessions will appear here with task, model, reasoning, branch, and current state." />
+        <EmptyState
+          icon={<Bot className="size-5" />}
+          title="No active agents"
+          body="Running App Server sessions will appear here with task, model, reasoning, branch, and current state."
+        />
       ) : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           {agents.map((agent) => (
@@ -1114,7 +1524,16 @@ function AgentRoster({ agents }: { agents: AgentSessionView[] }) {
               <div className="cf-node-meta">
                 <CompactDataRow label="Last task" value={agent ? shortIdentifier(agent.task) : "Idle"} />
                 <CompactDataRow label="Model" value={agent ? `${agent.model} / ${agent.reasoning}` : "Waiting"} />
-                <CompactDataRow label="Last event" value={agent ? agent.lastEvent : role === "planner" ? "Planner sessions appear after a Plan and execute task enters Ready." : "No recent session for this role."} />
+                <CompactDataRow
+                  label="Last event"
+                  value={
+                    agent
+                      ? agent.lastEvent
+                      : role === "planner"
+                        ? "Planner sessions appear after a Plan and execute task enters Ready."
+                        : "No recent session for this role."
+                  }
+                />
               </div>
             </div>
           );
@@ -1128,21 +1547,31 @@ function RecentAgentSessions({ agents }: { agents: AgentSessionView[] }) {
   return (
     <Panel title="Recent sessions" action={<span className="cf-mini">{agents.length} shown</span>}>
       {agents.length === 0 ? (
-        <EmptyState icon={<Bot className="size-5" />} title="No agent history yet" body="Move a configured work item to Ready and Codex Fleet will create planner and worker sessions here." />
+        <EmptyState
+          icon={<Bot className="size-5" />}
+          title="No agent history yet"
+          body="Move a configured work item to Ready and Codex Fleet will create planner and worker sessions here."
+        />
       ) : (
         <div className="cf-table-wrap">
           <table className="cf-table">
             <thead>
               <tr>
-                {["Task", "Role", "Status", "Model", "Reasoning", "Branch", "Worktree", "Last event"].map((header) => <th key={header}>{header}</th>)}
+                {["Task", "Role", "Status", "Model", "Reasoning", "Branch", "Worktree", "Last event"].map((header) => (
+                  <th key={header}>{header}</th>
+                ))}
               </tr>
             </thead>
             <tbody>
               {agents.map((agent) => (
                 <tr key={agent.id}>
                   <td className="cf-code">{shortIdentifier(agent.task)}</td>
-                  <td><RoleBadge role={agent.role} /></td>
-                  <td><RunStatusPill status={agent.status} /></td>
+                  <td>
+                    <RoleBadge role={agent.role} />
+                  </td>
+                  <td>
+                    <RunStatusPill status={agent.status} />
+                  </td>
                   <td>{agent.model}</td>
                   <td>{agent.reasoning}</td>
                   <td>{shortPath(agent.branch)}</td>
@@ -1158,7 +1587,15 @@ function RecentAgentSessions({ agents }: { agents: AgentSessionView[] }) {
   );
 }
 
-function RunFilters({ rows, filters, onChange }: { rows: RunRowView[]; filters: { status: string; role: string; task: string; model: string; search: string }; onChange: (next: { status: string; role: string; task: string; model: string; search: string }) => void }) {
+function RunFilters({
+  rows,
+  filters,
+  onChange,
+}: {
+  rows: RunRowView[];
+  filters: { status: string; role: string; task: string; model: string; search: string };
+  onChange: (next: { status: string; role: string; task: string; model: string; search: string }) => void;
+}) {
   const statuses = unique(["all", ...rows.map((row) => row.status)]);
   const roles = unique(["all", ...rows.map((row) => normalizeRole(row.role))]);
   const models = unique(["", ...rows.map((row) => row.model).filter((model) => model !== "Unavailable")]);
@@ -1166,38 +1603,73 @@ function RunFilters({ rows, filters, onChange }: { rows: RunRowView[]; filters: 
   return (
     <div className="cf-filter-bar">
       <select className="cf-select" value={filters.status} onChange={(event) => patch({ status: event.target.value })}>
-        {statuses.map((status) => <option key={status} value={status}>{status === "all" ? "All statuses" : statusLabel(status)}</option>)}
+        {statuses.map((status) => (
+          <option key={status} value={status}>
+            {status === "all" ? "All statuses" : statusLabel(status)}
+          </option>
+        ))}
       </select>
       <select className="cf-select" value={filters.role} onChange={(event) => patch({ role: event.target.value })}>
-        {roles.map((role) => <option key={role} value={role}>{role === "all" ? "All roles" : agentLabel(role)}</option>)}
+        {roles.map((role) => (
+          <option key={role} value={role}>
+            {role === "all" ? "All roles" : agentLabel(role)}
+          </option>
+        ))}
       </select>
-      <input className="cf-input" value={filters.task} placeholder="Task" onChange={(event) => patch({ task: event.target.value })} />
+      <input
+        className="cf-input"
+        value={filters.task}
+        placeholder="Task"
+        onChange={(event) => patch({ task: event.target.value })}
+      />
       <select className="cf-select" value={filters.model} onChange={(event) => patch({ model: event.target.value })}>
-        {models.map((model) => <option key={model || "all"} value={model}>{model ? model : "All models"}</option>)}
+        {models.map((model) => (
+          <option key={model || "all"} value={model}>
+            {model ? model : "All models"}
+          </option>
+        ))}
       </select>
-      <input className="cf-input" value={filters.search} placeholder="Search runs" onChange={(event) => patch({ search: event.target.value })} />
+      <input
+        className="cf-input"
+        value={filters.search}
+        placeholder="Search runs"
+        onChange={(event) => patch({ search: event.target.value })}
+      />
     </div>
   );
 }
 
 function RunsTable({ rows, onSelect }: { rows: RunRowView[]; onSelect: (run: RunRowView) => void }) {
-  if (!rows.length) return <EmptyState icon={<PlayCircle className="size-5" />} title="No runs recorded" body="Move a configured work item to Ready to start the first Codex run." />;
+  if (!rows.length)
+    return (
+      <EmptyState
+        icon={<PlayCircle className="size-5" />}
+        title="No runs recorded"
+        body="Move a configured work item to Ready to start the first Codex run."
+      />
+    );
   return (
     <div className="cf-table-wrap">
       <table className="cf-table">
         <thead>
           <tr>
-            {["Task", "Role", "Status", "Model", "Reasoning", "Started", "Duration", "Files", "Artifacts", "Open"].map((header) => (
-              <th key={header}>{header}</th>
-            ))}
+            {["Task", "Role", "Status", "Model", "Reasoning", "Started", "Duration", "Files", "Artifacts", "Open"].map(
+              (header) => (
+                <th key={header}>{header}</th>
+              )
+            )}
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
             <tr key={row.id} className="cursor-pointer" onClick={() => onSelect(row)}>
               <td className="cf-code">{shortIdentifier(row.task)}</td>
-              <td><RoleBadge role={row.role} /></td>
-              <td><RunStatusPill status={row.status} /></td>
+              <td>
+                <RoleBadge role={row.role} />
+              </td>
+              <td>
+                <RunStatusPill status={row.status} />
+              </td>
               <td>{row.model}</td>
               <td>{row.reasoning}</td>
               <td>{row.started}</td>
@@ -1205,7 +1677,14 @@ function RunsTable({ rows, onSelect }: { rows: RunRowView[]; onSelect: (run: Run
               <td>{row.run.changed_files?.length || 0}</td>
               <td>{row.artifacts}</td>
               <td>
-                <button type="button" className="cf-button-secondary" onClick={(event) => { event.stopPropagation(); onSelect(row); }}>
+                <button
+                  type="button"
+                  className="cf-button-secondary"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onSelect(row);
+                  }}
+                >
                   Open
                 </button>
               </td>
@@ -1225,7 +1704,13 @@ function RunDetailDrawer({ projectId, run, onClose }: { projectId: string; run: 
   useEffect(() => {
     let cancelled = false;
     ensureCodexFleetLocalConnection()
-      .then((local) => new CodexFleetLocalApi({ baseUrl: local.apiUrl, token: local.token || null }).runTranscript(run.id, { plane_project_id: projectId }, tab === "raw" ? "raw" : tab === "timeline" ? "timeline" : "chat"))
+      .then((local) =>
+        new CodexFleetLocalApi({ baseUrl: local.apiUrl, token: local.token || null }).runTranscript(
+          run.id,
+          { plane_project_id: projectId },
+          tab === "raw" ? "raw" : tab === "timeline" ? "timeline" : "chat"
+        )
+      )
       .then((result) => {
         if (!cancelled) setMessages(result.messages || []);
       })
@@ -1247,20 +1732,27 @@ function RunDetailDrawer({ projectId, run, onClose }: { projectId: string; run: 
                 <RunStatusPill status={row.status} />
                 {row.legacy ? <StatusChip status="Legacy runner" /> : null}
               </div>
-              <p className="cf-subtitle">{row.model} / {row.reasoning} / {row.latestEvent}</p>
+              <p className="cf-subtitle">
+                {row.model} / {row.reasoning} / {row.latestEvent}
+              </p>
             </div>
             <button type="button" className="cf-icon-button" aria-label="Close run details" onClick={onClose}>
               <X className="size-4" />
             </button>
           </div>
-          <div className="mt-4 grid gap-2 text-xs sm:grid-cols-2">
+          <div className="text-xs mt-4 grid gap-2 sm:grid-cols-2">
             <CopyableCode label="Branch" value={row.branch} />
             <CopyableCode label="Worktree" value={row.worktree} />
           </div>
         </div>
         <div className="cf-tabs">
           {(["chat", "timeline", "files", "artifacts", "settings", "raw"] as const).map((name) => (
-            <button key={name} type="button" className={`cf-tab ${tab === name ? "cf-tab-active" : ""}`} onClick={() => setTab(name)}>
+            <button
+              key={name}
+              type="button"
+              className={`cf-tab ${tab === name ? "cf-tab-active" : ""}`}
+              onClick={() => setTab(name)}
+            >
               {name[0].toUpperCase() + name.slice(1)}
             </button>
           ))}
@@ -1279,25 +1771,41 @@ function RunDetailDrawer({ projectId, run, onClose }: { projectId: string; run: 
 }
 
 function ChatTranscript({ messages }: { messages: TranscriptMessageView[] }) {
-  if (!messages.length) return <EmptyState icon={<MessageSquare className="size-5" />} title="No transcript recorded" body="Future App Server sessions will stream user prompts, assistant messages, tool calls, command results, and final answers here." />;
+  if (!messages.length)
+    return (
+      <EmptyState
+        icon={<MessageSquare className="size-5" />}
+        title="No transcript recorded"
+        body="Future App Server sessions will stream user prompts, assistant messages, tool calls, command results, and final answers here."
+      />
+    );
   return (
     <div className="cf-chat">
       {messages.map((message) => (
-        <div key={message.id} className={`cf-message ${message.kind === "chat_user" || message.kind === "user" ? "cf-message-user" : message.kind === "error" || message.kind === "needs_input" ? "cf-message-error" : "cf-message-agent"} ${roleClass(message.role)}`}>
+        <div
+          key={message.id}
+          className={`cf-message ${message.kind === "chat_user" || message.kind === "user" ? "cf-message-user" : message.kind === "error" || message.kind === "needs_input" ? "cf-message-error" : "cf-message-agent"} ${roleClass(message.role)}`}
+        >
           <div className="mb-2 flex flex-wrap items-center gap-2">
             <RoleBadge role={message.role} />
-            <span className="text-xs uppercase tracking-normal text-custom-text-400">{message.kind.replace("_", " ")}</span>
+            <span className="text-xs tracking-normal text-custom-text-400 uppercase">
+              {message.kind.replace("_", " ")}
+            </span>
             <MiniTimestamp value={message.time} />
           </div>
           {message.kind === "tool_result" ? (
             <details>
-              <summary className="cursor-pointer text-sm font-medium text-custom-text-100">Command output</summary>
-              <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-custom-text-200">{message.content}</p>
+              <summary className="text-sm text-custom-text-100 cursor-pointer font-medium">Command output</summary>
+              <p className="text-sm text-custom-text-200 mt-2 leading-6 break-words whitespace-pre-wrap">
+                {message.content}
+              </p>
             </details>
           ) : (
-            <p className="whitespace-pre-wrap break-words text-sm leading-6 text-custom-text-100">{message.content}</p>
+            <p className="text-sm text-custom-text-100 leading-6 break-words whitespace-pre-wrap">{message.content}</p>
           )}
-          {message.artifactPath !== "Unavailable" ? <p className="mt-2 break-all text-xs text-custom-text-300">Full artifact: {message.artifactPath}</p> : null}
+          {message.artifactPath !== "Unavailable" ? (
+            <p className="text-xs text-custom-text-300 mt-2 break-all">Full artifact: {message.artifactPath}</p>
+          ) : null}
         </div>
       ))}
     </div>
@@ -1309,7 +1817,7 @@ function RunFiles({ run, raw }: { run: RunRowView; raw: CodexFleetRun }) {
   return (
     <div className="grid gap-4">
       <Panel title="Workspace" compact>
-        <div className="grid gap-2 text-sm text-custom-text-300">
+        <div className="text-sm text-custom-text-300 grid gap-2">
           <CompactDataRow label="Branch" value={run.branch} />
           <CompactDataRow label="Worktree" value={run.worktree} />
           <CompactDataRow label="Thread" value={value(raw.codex_thread_id)} />
@@ -1317,9 +1825,22 @@ function RunFiles({ run, raw }: { run: RunRowView; raw: CodexFleetRun }) {
         </div>
       </Panel>
       <Panel title="Changed files" compact>
-        {changedFiles.length === 0 ? <EmptyState icon={<FileText className="size-5" />} title="No changed files recorded" body="Changed file manifests will appear here when the runner reports them." /> : (
+        {changedFiles.length === 0 ? (
+          <EmptyState
+            icon={<FileText className="size-5" />}
+            title="No changed files recorded"
+            body="Changed file manifests will appear here when the runner reports them."
+          />
+        ) : (
           <div className="grid gap-2">
-            {changedFiles.map((file) => <div key={file} className="break-all rounded-md border border-custom-border-200 px-3 py-2 text-xs text-custom-text-200">{file}</div>)}
+            {changedFiles.map((file) => (
+              <div
+                key={file}
+                className="border-custom-border-200 text-xs text-custom-text-200 rounded-md border px-3 py-2 break-all"
+              >
+                {file}
+              </div>
+            ))}
           </div>
         )}
       </Panel>
@@ -1329,8 +1850,21 @@ function RunFiles({ run, raw }: { run: RunRowView; raw: CodexFleetRun }) {
 
 function RunArtifacts({ projectId, run }: { projectId: string; run: CodexFleetRun }) {
   const artifacts = run.artifacts || [];
-  if (!artifacts.length) return <EmptyState icon={<Archive className="size-5" />} title="No artifacts recorded" body="Transcripts, summaries, logs, screenshots, and reports will appear here when attached by the runner." />;
-  return <div className="grid gap-2">{artifacts.map((artifact) => <ArtifactRow key={artifact.id} projectId={projectId} artifact={artifact} />)}</div>;
+  if (!artifacts.length)
+    return (
+      <EmptyState
+        icon={<Archive className="size-5" />}
+        title="No artifacts recorded"
+        body="Transcripts, summaries, logs, screenshots, and reports will appear here when attached by the runner."
+      />
+    );
+  return (
+    <div className="grid gap-2">
+      {artifacts.map((artifact) => (
+        <ArtifactRow key={artifact.id} projectId={projectId} artifact={artifact} />
+      ))}
+    </div>
+  );
 }
 
 function RunSettings({ run }: { run: CodexFleetRun }) {
@@ -1351,8 +1885,10 @@ function RunSettings({ run }: { run: CodexFleetRun }) {
   return (
     <div className="grid gap-4">
       <Panel title="Effective settings" compact>
-        <div className="grid gap-2 text-sm text-custom-text-300">
-          {rows.map(([label, rowValue]) => <CompactDataRow key={label} label={label} value={rowValue} />)}
+        <div className="text-sm text-custom-text-300 grid gap-2">
+          {rows.map(([label, rowValue]) => (
+            <CompactDataRow key={label} label={label} value={rowValue} />
+          ))}
         </div>
       </Panel>
       <ExpandableRawPayload label="Raw settings" payload={settings} />
@@ -1360,22 +1896,37 @@ function RunSettings({ run }: { run: CodexFleetRun }) {
   );
 }
 
-function ArtifactGroup({ projectId, group, compact = false }: { projectId: string; group: ArtifactGroupView; compact?: boolean }) {
+function ArtifactGroup({
+  projectId,
+  group,
+  compact = false,
+}: {
+  projectId: string;
+  group: ArtifactGroupView;
+  compact?: boolean;
+}) {
   return (
-    <div className="rounded-md border border-custom-border-200 bg-custom-background-100 p-3">
+    <div className="border-custom-border-200 bg-custom-background-100 rounded-md border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-sm font-semibold text-custom-text-100">{group.run.task}</span>
+          <span className="font-mono text-sm text-custom-text-100 font-semibold">{group.run.task}</span>
           <AgentBadge role={group.run.role} />
           <RunStatusPill status={group.run.status} />
         </div>
-        <span className="text-xs text-custom-text-400">{group.artifacts.length} artifacts / {group.changedFiles.length} files</span>
+        <span className="text-xs text-custom-text-400">
+          {group.artifacts.length} artifacts / {group.changedFiles.length} files
+        </span>
       </div>
       <div className={`mt-3 grid gap-2 ${compact ? "" : "md:grid-cols-2"}`}>
-        {group.artifacts.map((artifact) => <ArtifactRow key={artifact.id} projectId={projectId} artifact={artifact} />)}
+        {group.artifacts.map((artifact) => (
+          <ArtifactRow key={artifact.id} projectId={projectId} artifact={artifact} />
+        ))}
         {group.changedFiles.slice(0, compact ? 3 : 20).map((file) => (
-          <div key={file} className="break-all rounded-md border border-custom-border-200 px-3 py-2 text-xs text-custom-text-300">
-            <span className="font-medium text-custom-text-100">changed file</span> {file}
+          <div
+            key={file}
+            className="border-custom-border-200 text-xs text-custom-text-300 rounded-md border px-3 py-2 break-all"
+          >
+            <span className="text-custom-text-100 font-medium">changed file</span> {file}
           </div>
         ))}
       </div>
@@ -1385,17 +1936,19 @@ function ArtifactGroup({ projectId, group, compact = false }: { projectId: strin
 
 function ArtifactRow({ projectId, artifact }: { projectId: string; artifact: CodexFleetRunArtifact }) {
   return (
-    <div className="rounded-md border border-custom-border-200 bg-custom-background-90 px-3 py-2">
+    <div className="border-custom-border-200 bg-custom-background-90 rounded-md border px-3 py-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <Archive className="size-3.5 text-custom-text-400" />
-          <span className="text-xs font-semibold text-custom-text-100">{artifactKindLabel(artifact.kind)}</span>
+          <Archive className="text-custom-text-400 size-3.5" />
+          <span className="text-xs text-custom-text-100 font-semibold">{artifactKindLabel(artifact.kind)}</span>
           <span className="text-xs text-custom-text-400">{formatBytes(artifact.size_bytes)}</span>
         </div>
         <ArtifactOpenButton projectId={projectId} artifact={artifact} />
       </div>
-      <p className="mt-1 break-all text-xs text-custom-text-300">{artifact.path}</p>
-      {artifact.sha256 ? <p className="mt-1 break-all text-[11px] text-custom-text-400">sha256 {artifact.sha256}</p> : null}
+      <p className="text-xs text-custom-text-300 mt-1 break-all">{artifact.path}</p>
+      {artifact.sha256 ? (
+        <p className="text-custom-text-400 mt-1 text-[11px] break-all">sha256 {artifact.sha256}</p>
+      ) : null}
     </div>
   );
 }
@@ -1433,14 +1986,14 @@ function ArtifactOpenButton({ projectId, artifact }: { projectId: string; artifa
       <button type="button" className="cf-button-secondary" disabled={busy || !runId} onClick={openArtifact}>
         {busy ? "Opening..." : artifact.kind.includes("video") ? "Play" : "Open"}
       </button>
-      {error ? <span className="text-[11px] text-red-300">{error}</span> : null}
+      {error ? <span className="text-red-300 text-[11px]">{error}</span> : null}
     </div>
   );
 }
 
 function CompactRunCard({ run }: { run: RunRowView }) {
   return (
-    <div className="rounded-md border border-custom-border-200 bg-custom-background-100 p-3">
+    <div className="border-custom-border-200 bg-custom-background-100 rounded-md border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-sm text-custom-text-100">{run.task}</span>
@@ -1448,7 +2001,7 @@ function CompactRunCard({ run }: { run: RunRowView }) {
         </div>
         <RunStatusPill status={run.status} />
       </div>
-      <div className="mt-2 grid gap-1 text-xs text-custom-text-300 sm:grid-cols-2">
+      <div className="text-xs text-custom-text-300 mt-2 grid gap-1 sm:grid-cols-2">
         <CompactDataRow label="Model" value={`${run.model} / ${run.reasoning}`} />
         <CompactDataRow label="Latest" value={run.latestEvent} />
       </div>
@@ -1456,7 +2009,17 @@ function CompactRunCard({ run }: { run: RunRowView }) {
   );
 }
 
-function Panel({ title, action, children, compact = false }: { title: string; action?: React.ReactNode; children: React.ReactNode; compact?: boolean }) {
+function Panel({
+  title,
+  action,
+  children,
+  compact = false,
+}: {
+  title: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+  compact?: boolean;
+}) {
   return (
     <section className={`cf-panel ${compact ? "p-3" : "cf-panel-pad"}`}>
       <SectionHeader title={title} action={action} />
@@ -1474,42 +2037,62 @@ function SectionHeader({ title, action }: { title: string; action?: React.ReactN
   );
 }
 
-function MetricTile({ label, value: text, icon, tone = "neutral" }: { label: string; value: string; icon: React.ReactNode; tone?: "neutral" | "good" | "warn" | "bad" }) {
+function MetricTile({
+  label,
+  value: text,
+  icon,
+  tone = "neutral",
+}: {
+  label: string;
+  value: string;
+  icon: React.ReactNode;
+  tone?: "neutral" | "good" | "warn" | "bad";
+}) {
   return (
     <div className={`cf-health-tile ${toneClass(tone)}`}>
-      <div className="flex items-center gap-2 text-xs font-medium text-custom-text-400">
+      <div className="text-xs text-custom-text-400 flex items-center gap-2 font-medium">
         {icon}
         <span>{label}</span>
       </div>
-      <p className="mt-2 break-words text-sm font-semibold text-custom-text-100">{text}</p>
+      <p className="text-sm text-custom-text-100 mt-2 font-semibold break-words">{text}</p>
     </div>
   );
 }
 
 function EmptyState({ icon, title, body }: { icon: React.ReactNode; title: string; body: string }) {
   return (
-    <div className="rounded-md border border-dashed border-custom-border-200 bg-custom-background-100 px-4 py-5 text-center">
-      <div className="mx-auto grid size-9 place-items-center rounded-md border border-custom-border-200 text-custom-text-400">{icon}</div>
-      <h3 className="mt-3 text-sm font-semibold text-custom-text-100">{title}</h3>
-      <p className="mx-auto mt-1 max-w-xl text-sm leading-6 text-custom-text-300">{body}</p>
+    <div className="border-custom-border-200 bg-custom-background-100 rounded-md border border-dashed px-4 py-5 text-center">
+      <div className="border-custom-border-200 text-custom-text-400 mx-auto grid size-9 place-items-center rounded-md border">
+        {icon}
+      </div>
+      <h3 className="text-sm text-custom-text-100 mt-3 font-semibold">{title}</h3>
+      <p className="text-sm text-custom-text-300 mx-auto mt-1 max-w-xl leading-6">{body}</p>
     </div>
   );
 }
 
 function InfoNotice({ children }: { children: React.ReactNode }) {
   return (
-    <div className="rounded-md border border-custom-border-200 bg-custom-background-90 px-3 py-2 text-sm text-custom-text-300">
+    <div className="border-custom-border-200 bg-custom-background-90 text-sm text-custom-text-300 rounded-md border px-3 py-2">
       {children}
     </div>
   );
 }
 
-function SettingsSection({ title, icon, children }: { title: string; icon: React.ReactNode; children: React.ReactNode }) {
+function SettingsSection({
+  title,
+  icon,
+  children,
+}: {
+  title: string;
+  icon: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
-    <section className="rounded-lg border border-custom-border-200 bg-custom-background-90 p-4">
+    <section className="border-custom-border-200 bg-custom-background-90 rounded-lg border p-4">
       <div className="flex items-center gap-2">
         <span className="text-custom-text-400">{icon}</span>
-        <h2 className="text-sm font-semibold text-custom-text-100">{title}</h2>
+        <h2 className="text-sm text-custom-text-100 font-semibold">{title}</h2>
       </div>
       <div className="mt-4 grid gap-3">{children}</div>
     </section>
@@ -1519,15 +2102,15 @@ function SettingsSection({ title, icon, children }: { title: string; icon: React
 function CompactDataRow({ label, value: rowValue }: { label: string; value: unknown }) {
   return (
     <div className="min-w-0">
-      <p className="text-[11px] font-medium uppercase tracking-normal text-custom-text-400">{label}</p>
-      <p className="mt-0.5 break-words text-xs text-custom-text-100">{value(rowValue)}</p>
+      <p className="tracking-normal text-custom-text-400 text-[11px] font-medium uppercase">{label}</p>
+      <p className="text-xs text-custom-text-100 mt-0.5 break-words">{value(rowValue)}</p>
     </div>
   );
 }
 
 function ExpandableRawPayload({ payload, label = "Details" }: { payload: unknown; label?: string }) {
   return (
-    <details className="cf-raw mt-2 text-xs text-custom-text-300">
+    <details className="cf-raw text-xs text-custom-text-300 mt-2">
       <summary className="cursor-pointer">{label}</summary>
       <pre>{JSON.stringify(payload || {}, null, 2)}</pre>
     </details>
@@ -1548,7 +2131,12 @@ function AgentBadge({ role }: { role: string }) {
 
 function RoleBadge({ role }: { role: string }) {
   const normalized = normalizeRole(role);
-  return <span className={`cf-role-badge ${roleClass(normalized)}`}><span className={`cf-role-dot ${roleClass(normalized)}`} />{agentLabel(normalized)}</span>;
+  return (
+    <span className={`cf-role-badge ${roleClass(normalized)}`}>
+      <span className={`cf-role-dot ${roleClass(normalized)}`} />
+      {agentLabel(normalized)}
+    </span>
+  );
 }
 
 function StatusChip({ status }: { status: string }) {
@@ -1557,30 +2145,58 @@ function StatusChip({ status }: { status: string }) {
 
 function Field({ label, value: text, onChange }: { label: string; value: string; onChange: (next: string) => void }) {
   return (
-    <label className="grid gap-1 text-xs font-medium text-custom-text-300">
+    <label className="text-xs text-custom-text-300 grid gap-1 font-medium">
       {label}
       <input className="cf-input" value={text} onChange={(event) => onChange(event.target.value)} />
     </label>
   );
 }
 
-function NumberField({ label, value: numberValue, onChange }: { label: string; value: number; onChange: (next: number) => void }) {
+function NumberField({
+  label,
+  value: numberValue,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  onChange: (next: number) => void;
+}) {
   return (
-    <label className="grid gap-1 text-xs font-medium text-custom-text-300">
+    <label className="text-xs text-custom-text-300 grid gap-1 font-medium">
       {label}
-      <input type="number" min={1} className="cf-input" value={numberValue} onChange={(event) => onChange(Number(event.target.value) || 1)} />
+      <input
+        type="number"
+        min={1}
+        className="cf-input"
+        value={numberValue}
+        onChange={(event) => onChange(Number(event.target.value) || 1)}
+      />
     </label>
   );
 }
 
-function Select({ label, value: selected, options, onChange }: { label: string; value: string; options: (string | [string, string])[]; onChange: (next: string) => void }) {
+function Select({
+  label,
+  value: selected,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: (string | [string, string])[];
+  onChange: (next: string) => void;
+}) {
   return (
-    <label className="grid gap-1 text-xs font-medium text-custom-text-300">
+    <label className="text-xs text-custom-text-300 grid gap-1 font-medium">
       {label}
       <select className="cf-select" value={selected} onChange={(event) => onChange(event.target.value)}>
         {options.map((option) => {
           const [optionValue, optionLabel] = Array.isArray(option) ? option : [option, option];
-          return <option key={optionValue} value={optionValue}>{optionLabel}</option>;
+          return (
+            <option key={optionValue} value={optionValue}>
+              {optionLabel}
+            </option>
+          );
         })}
       </select>
     </label>
@@ -1590,7 +2206,10 @@ function Select({ label, value: selected, options, onChange }: { label: string; 
 function SummaryItem({ label, value: text, icon }: { label: string; value: string; icon?: React.ReactNode }) {
   return (
     <div className="cf-summary-item">
-      <div className="cf-inline cf-label">{icon}{label}</div>
+      <div className="cf-inline cf-label">
+        {icon}
+        {label}
+      </div>
       <div className="cf-summary-value">{text}</div>
     </div>
   );
@@ -1608,8 +2227,16 @@ function CopyableCode({ label, value: code }: { label: string; value: string }) 
     <div className="min-w-0">
       <p className="cf-label">{label}</p>
       <div className="cf-inline mt-1">
-        <code className="cf-code min-w-0 truncate text-xs text-custom-text-100" title={code}>{formatPath(code)}</code>
-        <button type="button" className="cf-icon-button h-7 w-7" aria-label={`Copy ${label}`} title={`Copy ${label}`} onClick={copy}>
+        <code className="cf-code text-xs text-custom-text-100 min-w-0 truncate" title={code}>
+          {formatPath(code)}
+        </code>
+        <button
+          type="button"
+          className="cf-icon-button h-7 w-7"
+          aria-label={`Copy ${label}`}
+          title={`Copy ${label}`}
+          onClick={copy}
+        >
           <Copy className="size-3.5" />
         </button>
       </div>
@@ -1627,11 +2254,41 @@ function RawRun({ run }: { run: CodexFleetRun }) {
 
 function taskLanes(nodes: TaskGraphNodeView[]) {
   const lanes = [
-    { id: "parent", title: "Parent", role: "orchestrator", empty: "The human-requested task anchors the workflow.", nodes: [] as TaskGraphNodeView[] },
-    { id: "planner", title: "Planner", role: "planner", empty: "Planner appears when planning starts.", nodes: [] as TaskGraphNodeView[] },
-    { id: "workers", title: "Workers", role: "implementer", empty: "Implementer and scout tasks appear after planning.", nodes: [] as TaskGraphNodeView[] },
-    { id: "reviewers", title: "Reviewers", role: "quality_reviewer", empty: "Quality, test, and security review tasks appear when validation is required.", nodes: [] as TaskGraphNodeView[] },
-    { id: "delivery", title: "Delivery", role: "delivery_manager", empty: "Delivery task appears after full-auto completion.", nodes: [] as TaskGraphNodeView[] },
+    {
+      id: "parent",
+      title: "Parent",
+      role: "orchestrator",
+      empty: "The human-requested task anchors the workflow.",
+      nodes: [] as TaskGraphNodeView[],
+    },
+    {
+      id: "planner",
+      title: "Planner",
+      role: "planner",
+      empty: "Planner appears when planning starts.",
+      nodes: [] as TaskGraphNodeView[],
+    },
+    {
+      id: "workers",
+      title: "Workers",
+      role: "implementer",
+      empty: "Implementer and scout tasks appear after planning.",
+      nodes: [] as TaskGraphNodeView[],
+    },
+    {
+      id: "reviewers",
+      title: "Reviewers",
+      role: "quality_reviewer",
+      empty: "Quality, test, and security review tasks appear when validation is required.",
+      nodes: [] as TaskGraphNodeView[],
+    },
+    {
+      id: "delivery",
+      title: "Delivery",
+      role: "delivery_manager",
+      empty: "Delivery task appears after full-auto completion.",
+      nodes: [] as TaskGraphNodeView[],
+    },
   ];
   for (const node of nodes) {
     const role = normalizeRole(node.role);
@@ -1651,17 +2308,22 @@ function nextActionForBlocker(blocker: string): string {
     return "Answer the planner question in the work item comments, then move the item to Ready.";
   }
   if (normalized.includes("configure")) return "Configure Codex Fleet for this project before running agents.";
-  if (normalized.includes("token") || normalized.includes("reconnect")) return "Reconnect Codex Fleet to enable local actions.";
+  if (normalized.includes("token") || normalized.includes("reconnect"))
+    return "Reconnect Codex Fleet to enable local actions.";
   return "Open the related work item, resolve the blocker, then move it back to Ready.";
 }
 
 function nextActionForState(state: string, proof: ProofPackView): string {
   if (state === "Done" || state === "Completed") {
-    return proof.status === "passed" ? "Review the proof pack, then complete the delivery task when you are satisfied." : "Review the completed child tasks and delivery task.";
+    return proof.status === "passed"
+      ? "Review the proof pack, then complete the delivery task when you are satisfied."
+      : "Review the completed child tasks and delivery task.";
   }
-  if (state === "Human Review") return "Open the latest agent chat and proof pack, then accept or request changes.";
+  if (state === "Needs Human Input" || state === "Human Review" || state === "Needs Input")
+    return "Open the latest proof pack, comment with requested changes, or move the original task to Merge.";
   if (state === "Running") return "Watch agent chats and proof capture while Codex works.";
-  if (state === "Planning") return "The planner is splitting the parent into child agent tasks.";
+  if (state === "Planning")
+    return "Legacy planning state. Codex Fleet now keeps parent tasks Running while child work is active.";
   return "Move a configured work item to Ready to start or continue agent work.";
 }
 
@@ -1673,7 +2335,10 @@ function toDashboardView(dashboard: Record<string, unknown>, runs: CodexFleetRun
   const rootState = value(rootTasks[0]?.state || rootTasks[0]?.terminal_outcome, "");
   const artifacts = records(dashboard.artifacts);
   const activeAgents = records(dashboard.active_agents);
-  const blocker = runs.find((run) => run.blocker_text || run.error)?.blocker_text || runs.find((run) => run.error)?.error || "No current blocker";
+  const blocker =
+    runs.find((run) => run.blocker_text || run.error)?.blocker_text ||
+    runs.find((run) => run.error)?.error ||
+    "No current blocker";
   return {
     projectName: value(project.name, "Codex Fleet project"),
     repoPath: value(project.repo_path || dashboard.repo, "No repo linked"),
@@ -1685,7 +2350,8 @@ function toDashboardView(dashboard: Record<string, unknown>, runs: CodexFleetRun
     blocker,
     tokenUsage: tokenUsage(object(dashboard.token_usage)),
     runCount: runs.length,
-    artifactCount: artifacts.length || runs.reduce((total, run) => total + (run.artifact_count || run.artifacts?.length || 0), 0),
+    artifactCount:
+      artifacts.length || runs.reduce((total, run) => total + (run.artifact_count || run.artifacts?.length || 0), 0),
   };
 }
 
@@ -1802,7 +2468,9 @@ function toTimeline(events: Record<string, unknown>[], runs: CodexFleetRun[]) {
 
 function records(valueToRead: unknown): Record<string, unknown>[] {
   if (!Array.isArray(valueToRead)) return [];
-  return valueToRead.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item));
+  return valueToRead.filter(
+    (item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item)
+  );
 }
 
 function recordsOrStrings(valueToRead: unknown): string[] {
@@ -1832,41 +2500,49 @@ function value(valueToRead: unknown, fallback = "Unavailable"): string {
 }
 
 function workflowLabel(mode: string): string {
-  return {
-    execute_only: "Execute only",
-    plan_only: "Plan only",
-    plan_execute: "Plan and execute",
-    full_auto: "Full auto",
-  }[mode] || value(mode);
+  return (
+    {
+      execute_only: "Execute only",
+      plan_only: "Plan only",
+      plan_execute: "Plan and execute",
+      full_auto: "Full auto",
+    }[mode] || value(mode)
+  );
 }
 
 function statusLabel(status: string): string {
-  return value(status).replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  return value(status)
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function agentLabel(role: string): string {
-  return {
-    orchestrator: "Orchestrator",
-    planner: "Planner",
-    code_scout: "Code Scout",
-    implementer: "Implementer",
-    harness_reviewer: "Quality Reviewer",
-    quality_reviewer: "Quality Reviewer",
-    security_reviewer: "Security Reviewer",
-    token_reviewer: "Quality Reviewer",
-    test_reviewer: "Test Agent",
-    delivery_manager: "Delivery Manager",
-  }[role] || statusLabel(role);
+  return (
+    {
+      orchestrator: "Orchestrator",
+      planner: "Planner",
+      code_scout: "Code Scout",
+      implementer: "Implementer",
+      harness_reviewer: "Quality Reviewer",
+      quality_reviewer: "Quality Reviewer",
+      security_reviewer: "Security Reviewer",
+      token_reviewer: "Quality Reviewer",
+      test_reviewer: "Test Agent",
+      delivery_manager: "Delivery Manager",
+    }[role] || statusLabel(role)
+  );
 }
 
 function normalizeRole(role: string): string {
   const normalized = value(role, "orchestrator").replace(/-/g, "_");
-  return {
-    harness_reviewer: "quality_reviewer",
-    token_reviewer: "quality_reviewer",
-    test_agent: "test_reviewer",
-    qa_reviewer: "test_reviewer",
-  }[normalized] || normalized;
+  return (
+    {
+      harness_reviewer: "quality_reviewer",
+      token_reviewer: "quality_reviewer",
+      test_agent: "test_reviewer",
+      qa_reviewer: "test_reviewer",
+    }[normalized] || normalized
+  );
 }
 
 function roleClass(role: string): string {
@@ -1876,8 +2552,12 @@ function roleClass(role: string): string {
 function statusClass(status: string): string {
   const normalized = status.toLowerCase().replace(/\s+/g, "_");
   if (["connected", "done", "human_review", "completed", "success"].includes(normalized)) return "cf-status-good";
-  if (["needs_attention", "needs_input", "blocked", "rework", "failed", "stalled", "local_api_down"].includes(normalized)) return "cf-status-bad";
-  if (["running", "runner_started", "runner_streaming", "planning", "in_progress"].includes(normalized)) return "cf-status-running";
+  if (
+    ["needs_attention", "needs_input", "blocked", "rework", "failed", "stalled", "local_api_down"].includes(normalized)
+  )
+    return "cf-status-bad";
+  if (["running", "runner_started", "runner_streaming", "planning", "in_progress"].includes(normalized))
+    return "cf-status-running";
   if (["reconnect_needed", "legacy_runner", "queued", "ready", "waiting"].includes(normalized)) return "cf-status-warn";
   return "cf-status-neutral";
 }

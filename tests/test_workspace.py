@@ -4,8 +4,10 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from codex_fleet.models import WorkItem
-from codex_fleet.workspace import WorktreeManager
+from codex_fleet.workspace import WorkspaceError, WorktreeManager
 
 
 def test_worktree_manager_prunes_stale_registered_worktree_and_retries(tmp_path: Path, monkeypatch) -> None:
@@ -16,6 +18,8 @@ def test_worktree_manager_prunes_stale_registered_worktree_and_retries(tmp_path:
 
     def fake_run(command: list[str], *, cwd: Path, text: bool, capture_output: bool, check: bool) -> Any:
         calls.append(command)
+        if command[:3] == ["git", "rev-parse", "--abbrev-ref"]:
+            return subprocess.CompletedProcess(command, 0, stdout="codex-fleet/CF-1\n", stderr="")
         if command[:2] == ["git", "rev-parse"]:
             return subprocess.CompletedProcess(command, 0, stdout=str(repo), stderr="")
         if command == ["git", "worktree", "prune"]:
@@ -42,7 +46,7 @@ def test_worktree_manager_prunes_stale_registered_worktree_and_retries(tmp_path:
     assert ["git", "worktree", "prune"] in calls
 
 
-def test_worktree_manager_forces_stale_existing_branch_after_prune(tmp_path: Path, monkeypatch) -> None:
+def test_worktree_manager_refuses_suffix_branch_when_canonical_branch_cannot_attach(tmp_path: Path, monkeypatch) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     root = tmp_path / "workspaces"
@@ -56,8 +60,6 @@ def test_worktree_manager_forces_stale_existing_branch_after_prune(tmp_path: Pat
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
         if command[:4] == ["git", "worktree", "add", "-b"]:
             return subprocess.CompletedProcess(command, 128, stdout="", stderr="fatal: a branch named 'codex-fleet/CF-1' already exists")
-        if command[:4] == ["git", "worktree", "add", "-f"]:
-            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
         if command[:3] == ["git", "worktree", "add"]:
             return subprocess.CompletedProcess(
                 command,
@@ -69,13 +71,12 @@ def test_worktree_manager_forces_stale_existing_branch_after_prune(tmp_path: Pat
 
     monkeypatch.setattr("codex_fleet.workspace.subprocess.run", fake_run)
 
-    workspace = WorktreeManager(repo, root).prepare(
-        WorkItem(id="1", identifier="CF-1", title="Task", description=None, state="Ready")
-    )
+    with pytest.raises(WorkspaceError, match="will not create suffixed retry branches"):
+        WorktreeManager(repo, root).prepare(
+            WorkItem(id="1", identifier="CF-1", title="Task", description=None, state="Ready")
+        )
 
-    assert workspace.created_now is True
-    assert workspace.path == root / "repo" / "CF-1"
-    assert ["git", "worktree", "add", "-f", str(root / "repo" / "CF-1"), "codex-fleet/CF-1"] in calls
+    assert not any("codex-fleet/CF-1-2" in command for command in calls)
 
 
 def test_worktree_manager_fast_forwards_existing_dependency_worktree(tmp_path: Path, monkeypatch) -> None:
@@ -88,6 +89,8 @@ def test_worktree_manager_fast_forwards_existing_dependency_worktree(tmp_path: P
 
     def fake_run(command: list[str], *, cwd: Path, text: bool, capture_output: bool, check: bool) -> Any:
         calls.append(command)
+        if command[:3] == ["git", "rev-parse", "--abbrev-ref"]:
+            return subprocess.CompletedProcess(command, 0, stdout="codex-fleet/CF-1\n", stderr="")
         if command[:2] == ["git", "rev-parse"]:
             return subprocess.CompletedProcess(command, 0, stdout=str(repo), stderr="")
         if command[:3] == ["git", "merge", "--ff-only"]:

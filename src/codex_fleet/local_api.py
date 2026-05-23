@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 from codex_fleet.config import load_config
+from codex_fleet.delivery import DeliveryError, complete_delivery
 from codex_fleet.execution_settings import (
     config_with_codex_settings,
     merged_work_item_settings,
@@ -51,6 +52,7 @@ from codex_fleet.project_registry import (
     discover_git_root,
     normalize_codex_settings,
 )
+from codex_fleet.proof_pack import best_proof_run
 from codex_fleet.store import RunStore, StoredArtifact, StoredEvent, StoredRun, StoredRunMessage
 from codex_fleet.tracker import Tracker
 
@@ -60,7 +62,7 @@ STARTER_PROJECT_TYPES = {"blank", "simple-web", "node-next", "python"}
 NEXT_STARTER_DEPENDENCIES = {"next": "16.2.6", "react": "19.2.6", "react-dom": "19.2.6"}
 LOGIN_NONCE_TTL_SECONDS = 120
 SESSION_CODE_TTL_SECONDS = 120
-CODEX_FLEET_API_BUILD = "codex-fleet-api-board-simplified-v1"
+CODEX_FLEET_API_BUILD = "codex-fleet-api-root-workspace-delivery-v2"
 CODEX_FLEET_APP_SERVER_PROTOCOL = "app-server-v2-effort-workspaceWrite"
 
 
@@ -169,6 +171,21 @@ def _safe_relative_plane_path(path: str) -> str | None:
     if not candidate or candidate.startswith("../") or "/../" in f"/{candidate}":
         return None
     return candidate
+
+
+def _resolve_plane_redirect_path(server: LocalApiServer, path: str) -> str:
+    normalized = path.strip().lstrip("/").rstrip("/")
+    if normalized != "codex-fleet/dashboard":
+        return path
+    config_path = server.repo / ".codex-fleet.yml"
+    if config_path.exists():
+        config = load_config(server.repo)
+        if config.tracker.plane_workspace_slug and config.tracker.plane_project_id:
+            return f"{config.tracker.plane_workspace_slug}/projects/{config.tracker.plane_project_id}/issues/"
+    for project in server.registry.list_projects():
+        if project.plane_workspace_slug and project.plane_project_id and project_path_status(project) == "ok":
+            return f"{project.plane_workspace_slug}/projects/{project.plane_project_id}/issues/"
+    return path
 
 
 def _with_codex_fleet_fragment(url: str, *, api_url: str, token: str | None = None, code: str | None = None) -> str:
@@ -298,6 +315,7 @@ class _Handler(BaseHTTPRequestHandler):
             if safe_redirect_path is None:
                 self._send_error(HTTPStatus.BAD_REQUEST, "Redirect path must be a relative local Plane path.", code="bad_request")
                 return
+            safe_redirect_path = _resolve_plane_redirect_path(self.server, safe_redirect_path)
             config_path = self.server.repo / ".codex-fleet.yml"
             plane_url = DEFAULT_PLANE_URL
             if config_path.exists():
@@ -579,6 +597,19 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._send_json({"worktrees": _worktrees_payload(repo)})
             return
+        if path.startswith("/api/projects/") and path.endswith("/branches"):
+            if not self._authorized():
+                self._send_auth_missing()
+                return
+            project_ref = path.removeprefix("/api/projects/").removesuffix("/branches").strip("/")
+            try:
+                project = _project_from_path_ref(self.server, project_ref)
+                repo = project.repo_path if project is not None else _repo_from_query(self.server, parse_qs(parsed.query))
+            except (CodexNotConfiguredError, ProjectRegistryError, ValueError) as exc:
+                self._send_error(HTTPStatus.BAD_REQUEST, str(exc))
+                return
+            self._send_json({"branches": _local_branches(repo)})
+            return
         if path.startswith("/api/runs/") and "/artifacts/" in path:
             if not self._authorized():
                 self._send_auth_missing()
@@ -626,7 +657,16 @@ class _Handler(BaseHTTPRequestHandler):
             store = RunStore(default_store_path(repo))
             item_id = path.removeprefix("/api/work-items/").removesuffix("/run-status").strip("/")
             run = store.latest_run_for_item(item_id)
-            self._send_json({"run": _run_detail_payload(store, run) if run is not None else None})
+            graph_runs = _runs_for_item_graph(store, item_id)
+            proof_run = best_proof_run(graph_runs)
+            proof_artifacts = [artifact for candidate in graph_runs for artifact in store.list_artifacts(candidate.id)]
+            self._send_json(
+                {
+                    "run": _run_detail_payload(store, run) if run is not None else None,
+                    "proof_run": _run_detail_payload(store, proof_run) if proof_run is not None else None,
+                    "proof_pack": _proof_pack_payload(store, graph_runs, proof_artifacts),
+                }
+            )
             return
         if path.startswith("/api/work-items/") and path.endswith("/children"):
             if not self._authorized():
@@ -684,6 +724,7 @@ class _Handler(BaseHTTPRequestHandler):
             if safe_redirect_path is None:
                 self._send_error(HTTPStatus.BAD_REQUEST, "Redirect path must be a relative local Plane path.", code="bad_request")
                 return
+            safe_redirect_path = _resolve_plane_redirect_path(self.server, safe_redirect_path)
             config_path = self.server.repo / ".codex-fleet.yml"
             plane_url = DEFAULT_PLANE_URL
             if config_path.exists():
@@ -1053,6 +1094,17 @@ class _Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._authorized():
             self._send_auth_missing()
+            return
+        if path.startswith("/api/work-items/") and path.endswith("/workspace-settings"):
+            item_id = path.removeprefix("/api/work-items/").removesuffix("/workspace-settings").strip("/")
+            payload = self._read_json()
+            try:
+                repo = _repo_from_payload(self.server, payload)
+                result = _update_work_item_workspace_settings(repo, item_id, payload)
+            except (ProjectRegistryError, ValueError) as exc:
+                self._send_error(HTTPStatus.BAD_REQUEST, str(exc))
+                return
+            self._send_json(result)
             return
         if path.startswith("/api/projects/") and path.endswith("/fleet-settings"):
             payload = self._read_json()
@@ -1624,7 +1676,7 @@ def _agent_analytics_payload(store: RunStore) -> dict[str, Any]:
             },
         )
         bucket["runs"] += 1
-        if run.status in {RunStatus.HUMAN_REVIEW.value, RunStatus.DONE.value}:
+        if run.status in {RunStatus.NEEDS_HUMAN_INPUT.value, RunStatus.HUMAN_REVIEW.value, RunStatus.DONE.value}:
             bucket["success"] += 1
         elif run.status == RunStatus.CANCELLED.value:
             bucket["cancelled"] += 1
@@ -1635,6 +1687,7 @@ def _agent_analytics_payload(store: RunStore) -> dict[str, Any]:
             RunStatus.REWORK.value,
             RunStatus.BLOCKED.value,
             RunStatus.NEEDS_INPUT.value,
+            RunStatus.NEEDS_HUMAN_INPUT.value,
             RunStatus.STALLED.value,
         }:
             bucket["failed"] += 1
@@ -1724,12 +1777,7 @@ def _fleet_dashboard_payload(repo: Path, project: LocalProject | None) -> dict[s
 
 
 def _proof_pack_payload(store: RunStore, runs: list[StoredRun], artifacts: list[StoredArtifact]) -> dict[str, Any]:
-    proof_runs = [run for run in runs if _run_has_proof(run)]
-    primary = (
-        sorted(proof_runs, key=lambda run: _proof_score(run.settings if isinstance(run.settings, dict) else {}), reverse=True)[0]
-        if proof_runs
-        else next((run for run in runs if run.agent_role in {"test_reviewer", "implementer", "quality_reviewer"}), None)
-    )
+    primary = best_proof_run(runs)
     if primary is None:
         return {
             "status": "not_started",
@@ -1796,28 +1844,21 @@ def _proof_pack_payload(store: RunStore, runs: list[StoredRun], artifacts: list[
     }
 
 
-def _run_has_proof(run: StoredRun) -> bool:
-    settings = run.settings if isinstance(run.settings, dict) else {}
-    return any(
-        settings.get(key)
-        for key in ("preview_url", "test_video_path", "test_video_url", "screenshot_paths", "test_proof_status", "proof_status", "proof_kind", "proof_log_paths")
-    )
-
-
-def _proof_score(settings: dict[str, Any]) -> int:
-    proof_kind = _first_string(settings.get("proof_kind")) or ""
-    proof_status = _first_string(settings.get("proof_status")) or _first_string(settings.get("test_proof_status")) or ""
-    if _first_string(settings.get("test_video_url")) or _first_string(settings.get("test_video_path")):
-        return 50
-    if _string_list(settings.get("screenshot_paths")):
-        return 40
-    if proof_kind == "browser_video" or proof_status in {"passed", "video_failed"}:
-        return 35
-    if proof_kind == "cli_logs" or proof_status.startswith("cli_"):
-        return 25
-    if proof_kind == "transcript_only" or proof_status == "transcript_only":
-        return 10
-    return 0
+def _runs_for_item_graph(store: RunStore, item_id: str) -> list[StoredRun]:
+    metadata = store.list_task_metadata()
+    child_map: dict[str, list[str]] = {}
+    for task in metadata:
+        if task.parent_item_id:
+            child_map.setdefault(task.parent_item_id, []).append(task.item_id)
+    item_ids: set[str] = set()
+    stack = [item_id]
+    while stack:
+        current = stack.pop()
+        if current in item_ids:
+            continue
+        item_ids.add(current)
+        stack.extend(child_map.get(current, []))
+    return [run for run in store.list_runs(limit=500) if run.item_id in item_ids]
 
 
 def _first_string(value: Any) -> str | None:
@@ -1834,31 +1875,72 @@ def _string_list(value: Any) -> list[str]:
 
 def _worktrees_payload(repo: Path) -> list[dict[str, Any]]:
     store = RunStore(default_store_path(repo))
-    runs = store.list_runs(limit=500)
+    workspaces = store.list_workspace_lifecycle()
     metadata_by_item = {metadata.item_id: metadata for metadata in store.list_task_metadata()}
-    by_path: dict[str, dict[str, Any]] = {}
-    for run in runs:
-        if not run.worktree_path:
+    payloads: list[dict[str, Any]] = []
+    for workspace in workspaces:
+        root_id = workspace.root_item_id or workspace.item_id
+        if workspace.item_id != root_id:
             continue
-        metadata = metadata_by_item.get(run.item_id)
+        metadata = metadata_by_item.get(workspace.item_id)
         settings = metadata.settings if metadata is not None else {}
-        path = str(run.worktree_path)
-        existing = by_path.get(path)
-        payload = {
-            "task_id": run.item_id,
-            "task_key": run.identifier,
-            "role": run.agent_role or (metadata.role if metadata is not None else None) or "orchestrator",
-            "branch": run.branch_name,
-            "path": path,
-            "status": run.status,
-            "last_run_id": run.id,
-            "pr_url": settings.get("pr_url") if isinstance(settings, dict) else None,
-            "delivery_status": settings.get("delivery_status") if isinstance(settings, dict) else None,
-            "exists": Path(path).exists(),
-        }
-        if existing is None or _run_rank(str(payload["status"])) >= _run_rank(str(existing.get("status") or "")):
-            by_path[path] = payload
-    return sorted(by_path.values(), key=lambda item: (str(item.get("task_key") or ""), str(item.get("path") or "")))
+        latest = store.latest_run_for_item(workspace.item_id)
+        payloads.append(
+            {
+                "task_id": workspace.item_id,
+                "task_key": str(settings.get("identifier") or workspace.item_id),
+                "role": metadata.role if metadata is not None and metadata.role else "root",
+                "branch": workspace.branch_name,
+                "path": workspace.worktree_path,
+                "status": workspace.lifecycle_status,
+                "last_run_id": latest.id if latest is not None else "",
+                "pr_url": settings.get("pr_url") if isinstance(settings, dict) else None,
+                "delivery_status": settings.get("delivery_status") if isinstance(settings, dict) else None,
+                "target_branch": workspace.target_branch,
+                "exists": Path(workspace.worktree_path).exists(),
+            }
+        )
+    return sorted(payloads, key=lambda item: (str(item.get("task_key") or ""), str(item.get("path") or "")))
+
+
+def _local_branches(repo: Path) -> list[dict[str, Any]]:
+    result = subprocess.run(
+        ["git", "branch", "--format=%(refname:short)|%(HEAD)"],
+        cwd=repo,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise ValueError(result.stderr.strip() or "Could not list local git branches.")
+    branches = []
+    for line in result.stdout.splitlines():
+        name, _, head = line.partition("|")
+        if name.strip():
+            branches.append({"name": name.strip(), "current": head.strip() == "*"})
+    return branches
+
+
+def _update_work_item_workspace_settings(repo: Path, item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    store = RunStore(default_store_path(repo))
+    metadata = store.get_task_metadata(item_id)
+    if metadata is not None and metadata.parent_item_id:
+        raise ValueError("Branch selection is only available on human/root tasks.")
+    target_branch = str(payload.get("target_branch") or "").strip()
+    if not target_branch:
+        raise ValueError("target_branch is required.")
+    available = {branch["name"] for branch in _local_branches(repo)}
+    if target_branch not in available:
+        raise ValueError(f"Target branch does not exist: {target_branch}")
+    settings = dict(metadata.settings if metadata is not None else {})
+    settings["target_branch"] = target_branch
+    if payload.get("work_branch"):
+        settings["work_branch"] = str(payload["work_branch"]).strip()
+    if metadata is None:
+        store.upsert_task_metadata(item_id=item_id, source="human-requested", depth=0, root_item_id=item_id, settings=settings)
+    else:
+        store.update_task_settings(item_id, settings)
+    return {"ok": True, "settings": settings}
 
 
 def _run_rank(status: str) -> int:
@@ -1867,6 +1949,7 @@ def _run_rank(status: str) -> int:
         RunStatus.RUNNER_STREAMING.value: 5,
         RunStatus.RUNNER_STARTED.value: 5,
         RunStatus.NEEDS_INPUT.value: 4,
+        RunStatus.NEEDS_HUMAN_INPUT.value: 4,
         RunStatus.HUMAN_REVIEW.value: 3,
         RunStatus.DONE.value: 2,
         RunStatus.RUNNER_COMPLETED.value: 2,
@@ -2447,6 +2530,7 @@ def _run_next_work_item(
         tracker=tracker,
         runner=build_runner(config, fake=fake, fake_succeed=fake_succeed),
         store=store,
+        workflow_mode=str(settings_value(settings, "workflow_mode")),
         runner_factory=lambda item: build_runner(
             config_with_codex_settings(base_config, settings_for_item(item)),
             fake=fake,
@@ -2458,6 +2542,7 @@ def _run_next_work_item(
             str(settings_value(settings_for_item(item), "workflow_mode")),
             _int_setting(settings_for_item(item), "max_depth"),
         ),
+        agent_settings_resolver=settings_for_item,
         max_child_tasks_per_run=_int_setting(settings, "max_child_tasks_per_run"),
     ).run_once()
     payload: dict[str, Any] = {
@@ -2530,6 +2615,7 @@ def _run_work_item(
         workflow_mode=str(_settings_value(merged_settings, "workflow_mode")),
         max_depth=_int_setting(merged_settings, "max_depth"),
         max_child_tasks_per_run=_int_setting(merged_settings, "max_child_tasks_per_run"),
+        agent_settings_resolver=lambda item: merged_work_item_settings(settings or {}, item, store),
     ).run_once()
     payload: dict[str, Any] = {
         "dispatched": result.dispatched,
@@ -2572,7 +2658,7 @@ def _answer_work_item_input(repo: Path, item_id: str, answer: str) -> dict[str, 
     pending = store.latest_open_needs_input(item_id)
     latest = store.latest_run_for_item(item_id)
     if pending is None:
-        question = latest.error if latest is not None and latest.status == RunStatus.NEEDS_INPUT.value else "Human provided follow-up input."
+        question = latest.error if latest is not None and latest.status in {RunStatus.NEEDS_INPUT.value, RunStatus.NEEDS_HUMAN_INPUT.value} else "Human provided follow-up input."
         run_id = latest.id if latest is not None else f"manual-{int(time.time())}"
         store.record_needs_input(run_id, item_id, question or "Human provided follow-up input.")
         pending = store.latest_open_needs_input(item_id)
@@ -2657,17 +2743,17 @@ def _cancel_work_item(repo: Path, item_id: str) -> dict[str, Any]:
     if latest is not None:
         store.update_run_status(latest.id, RunStatus.CANCEL_REQUESTED.value, error="Cancelled by local API.")
         store.finish_claim(item_id, latest.id, "cancel_requested")
-        store.add_event(latest.id, "cancel_requested", {"state": WorkItemState.NEEDS_INPUT.value, "run_status": RunStatus.CANCELLED.value})
+        store.add_event(latest.id, "cancel_requested", {"state": WorkItemState.NEEDS_HUMAN_INPUT.value, "run_status": RunStatus.CANCELLED.value})
         store.update_run_status(latest.id, RunStatus.CANCELLED.value, error="Cancelled by local API.")
-        store.add_event(latest.id, "cancelled", {"state": WorkItemState.NEEDS_INPUT.value, "run_status": RunStatus.CANCELLED.value})
-    tracker.create_comment(item_id, "codex-fleet cancelled this run. Review the history, then retry or leave it in Needs Input.")
-    tracker.update_item_state(item_id, WorkItemState.NEEDS_INPUT.value)
+        store.add_event(latest.id, "cancelled", {"state": WorkItemState.NEEDS_HUMAN_INPUT.value, "run_status": RunStatus.CANCELLED.value})
+    tracker.create_comment(item_id, "codex-fleet cancelled this run. Review the history, then retry or leave it in Needs Human Input.")
+    tracker.update_item_state(item_id, WorkItemState.NEEDS_HUMAN_INPUT.value)
     latest = store.latest_run_for_item(item_id)
     return {
         "ok": True,
         "item": _work_item_payload(tracker.fetch_items_by_ids([item_id])[0]),
         "run": _run_detail_payload(store, latest) if latest is not None else None,
-        "state": WorkItemState.NEEDS_INPUT.value,
+        "state": WorkItemState.NEEDS_HUMAN_INPUT.value,
     }
 
 
@@ -2686,7 +2772,10 @@ def _create_delivery_task(repo: Path, item_id: str, payload: dict[str, Any]) -> 
     if latest is not None:
         artifacts = store.list_artifacts(latest.id)
         if artifacts:
-            artifact_lines = "\n".join(f"- `{artifact.path}`" for artifact in artifacts)
+            artifact_lines = "\n".join(
+                f'- <a href="/api/runs/{artifact.run_id}/artifacts/{artifact.id}">{artifact.kind}</a> `{artifact.path}`'
+                for artifact in artifacts
+            )
     branch = str(payload.get("branch") or (latest.branch_name if latest is not None else "") or "Not reported")
     worktree = str(payload.get("worktree") or (latest.worktree_path if latest is not None else "") or "Not reported")
     instructions = _delivery_instructions(config.repo, branch=branch, worktree=worktree)
@@ -2736,73 +2825,18 @@ def _create_delivery_task(repo: Path, item_id: str, payload: dict[str, Any]) -> 
 def _complete_delivery_task(repo: Path, delivery_item_id: str) -> dict[str, Any]:
     config = load_config(repo)
     tracker = _build_local_api_tracker(config)
-    items = tracker.fetch_items_by_ids([delivery_item_id])
-    if not items:
-        raise ValueError(f"Delivery work item not found: {delivery_item_id}")
-    item = items[0]
     store = RunStore(default_store_path(config.repo))
-    metadata = store.get_task_metadata(delivery_item_id)
-    if metadata is None or metadata.role != "delivery_manager":
-        raise ValueError("Only delivery-manager work items can be completed through delivery completion.")
-    settings = dict(metadata.settings or {})
-    branch = str(settings.get("branch") or "").strip()
-    worktree = str(settings.get("worktree") or "").strip()
-    if not branch or branch == "Not reported":
-        _delivery_needs_input(tracker, store, item, metadata, "Delivery cannot complete because no branch was recorded.")
-        return {"ok": False, "state": WorkItemState.NEEDS_INPUT.value, "error": "missing branch"}
-    if not worktree or worktree == "Not reported":
-        _delivery_needs_input(tracker, store, item, metadata, "Delivery cannot complete because no worktree was recorded.")
-        return {"ok": False, "state": WorkItemState.NEEDS_INPUT.value, "error": "missing worktree"}
-
-    worktree_path = Path(worktree).expanduser().resolve()
-    workspace_root = config.workspace.root.expanduser()
-    if not workspace_root.is_absolute():
-        workspace_root = (config.repo / workspace_root).resolve()
-    else:
-        workspace_root = workspace_root.resolve()
-    if not _is_relative_to(worktree_path, workspace_root):
-        _delivery_needs_input(tracker, store, item, metadata, "Delivery cleanup refused because the worktree path is outside the registered workspace root.")
-        return {"ok": False, "state": WorkItemState.NEEDS_INPUT.value, "error": "unsafe worktree"}
-
-    clean = subprocess.run(["git", "-C", str(config.repo), "status", "--porcelain"], text=True, capture_output=True, check=False)
-    if clean.returncode != 0 or clean.stdout.strip():
-        _delivery_needs_input(tracker, store, item, metadata, "Delivery cannot merge because the main project worktree has uncommitted changes.")
-        return {"ok": False, "state": WorkItemState.NEEDS_INPUT.value, "error": "main worktree dirty"}
-
-    merge = subprocess.run(["git", "-C", str(config.repo), "merge", "--no-ff", branch], text=True, capture_output=True, check=False)
-    if merge.returncode != 0:
-        _delivery_needs_input(
-            tracker,
-            store,
-            item,
-            metadata,
-            "Delivery merge failed. Resolve conflicts manually, then retry delivery completion.\n\n"
-            f"Details:\n```\n{_tail((merge.stdout or '') + (merge.stderr or ''), limit=1500)}\n```",
-        )
-        return {"ok": False, "state": WorkItemState.NEEDS_INPUT.value, "error": "merge failed"}
-
-    remove = subprocess.run(["git", "-C", str(config.repo), "worktree", "remove", str(worktree_path)], text=True, capture_output=True, check=False)
-    prune = subprocess.run(["git", "-C", str(config.repo), "worktree", "prune"], text=True, capture_output=True, check=False)
-    cleanup_error = ""
-    if remove.returncode != 0:
-        cleanup_error = _tail((remove.stdout or "") + (remove.stderr or ""), limit=1000)
-    settings["delivery_status"] = "complete" if not cleanup_error else "merged_cleanup_needs_input"
-    settings["merged_at"] = int(time.time())
-    store.update_task_settings(delivery_item_id, settings)
-    latest = store.latest_run_for_item(delivery_item_id)
-    event_run_id = latest.id if latest is not None else delivery_item_id
-    store.add_event(
-        event_run_id,
-        "delivery_completed",
-        {"branch": branch, "worktree": str(worktree_path), "cleanup_error": cleanup_error or None, "prune": prune.returncode},
-    )
-    if cleanup_error:
-        tracker.create_comment(item.id, f"codex-fleet merged `{branch}`, but worktree cleanup needs input.\n\nDetails:\n```\n{cleanup_error}\n```")
-        tracker.update_item_state(item.id, WorkItemState.NEEDS_INPUT.value)
-        return {"ok": False, "state": WorkItemState.NEEDS_INPUT.value, "error": cleanup_error}
-    tracker.create_comment(item.id, f"codex-fleet merged `{branch}` and removed worktree `{worktree_path}`.")
-    tracker.update_item_state(item.id, WorkItemState.DONE.value)
-    return {"ok": True, "state": WorkItemState.DONE.value, "item": _work_item_payload(tracker.fetch_items_by_ids([item.id])[0])}
+    try:
+        result = complete_delivery(config, tracker, store, delivery_item_id, require_delivery_role=True)
+    except DeliveryError as exc:
+        raise ValueError(str(exc)) from exc
+    payload: dict[str, Any] = {"ok": result.ok, "state": result.state}
+    if result.error:
+        payload["error"] = result.error
+    items = tracker.fetch_items_by_ids([delivery_item_id])
+    if items:
+        payload["item"] = _work_item_payload(items[0])
+    return payload
 
 
 def _delivery_needs_input(
@@ -2818,7 +2852,7 @@ def _delivery_needs_input(
     latest = store.latest_run_for_item(item.id)
     store.add_event(latest.id if latest is not None else item.id, "delivery_needs_input", {"error": message})
     tracker.create_comment(item.id, message)
-    tracker.update_item_state(item.id, WorkItemState.NEEDS_INPUT.value)
+    tracker.update_item_state(item.id, WorkItemState.NEEDS_HUMAN_INPUT.value)
 
 
 def _tail(value: str, *, limit: int = 1200) -> str:
@@ -2853,15 +2887,15 @@ def _cancel_run(repo: Path, run_id: str) -> dict[str, Any]:
         raise ValueError(f"Run not found: {run_id}")
     store.update_run_status(run.id, RunStatus.CANCEL_REQUESTED.value, error="Cancelled by local API.")
     store.finish_claim(run.item_id, run.id, "cancel_requested")
-    store.add_event(run.id, "cancel_requested", {"state": WorkItemState.NEEDS_INPUT.value, "run_status": RunStatus.CANCELLED.value})
+    store.add_event(run.id, "cancel_requested", {"state": WorkItemState.NEEDS_HUMAN_INPUT.value, "run_status": RunStatus.CANCELLED.value})
     store.update_run_status(run.id, RunStatus.CANCELLED.value, error="Cancelled by local API.")
-    store.add_event(run.id, "cancelled", {"state": WorkItemState.NEEDS_INPUT.value, "run_status": RunStatus.CANCELLED.value})
+    store.add_event(run.id, "cancelled", {"state": WorkItemState.NEEDS_HUMAN_INPUT.value, "run_status": RunStatus.CANCELLED.value})
     tracker = _build_local_api_tracker(config)
     tracker.create_comment(run.item_id, f"codex-fleet run `{run.id}` was cancelled from the local UI.")
-    tracker.update_item_state(run.item_id, WorkItemState.NEEDS_INPUT.value)
+    tracker.update_item_state(run.item_id, WorkItemState.NEEDS_HUMAN_INPUT.value)
     cancelled = store.get_run(run.id)
     assert cancelled is not None
-    return {"ok": True, "run": _run_detail_payload(store, cancelled), "state": WorkItemState.NEEDS_INPUT.value}
+    return {"ok": True, "run": _run_detail_payload(store, cancelled), "state": WorkItemState.NEEDS_HUMAN_INPUT.value}
 
 
 def _create_work_item(repo: Path, payload: dict[str, Any], *, settings: dict[str, Any] | None = None) -> WorkItem:

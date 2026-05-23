@@ -21,7 +21,7 @@ def init_git_repo(path: Path) -> None:
     subprocess.run(["git", "commit", "-m", "init"], cwd=path, check=True, capture_output=True)
 
 
-def test_local_ui_runs_ready_item_to_human_review(tmp_path: Path) -> None:
+def test_local_ui_runs_ready_item_to_needs_input_review(tmp_path: Path) -> None:
     board = make_board(tmp_path)
     item_id = board.snapshot()["items"][0]["id"]
 
@@ -32,8 +32,8 @@ def test_local_ui_runs_ready_item_to_human_review(tmp_path: Path) -> None:
     assert result["message"] == "Started fake run for LOCAL-1."
     assert result["items"][0]["state"] == "Running"
 
-    terminal = wait_for_state(board, "Human Review")
-    assert terminal["items"][0]["run"]["status"] == "human_review"
+    terminal = wait_for_state(board, "Needs Human Input")
+    assert terminal["items"][0]["run"]["status"] == "needs_human_input"
     assert terminal["items"][0]["run"]["branch_name"] == "codex-fleet/LOCAL-1"
     assert terminal["items"][0]["run"]["worktree_path"]
     assert "codex-fleet completed run" in "\n".join(terminal["items"][0]["comments"])
@@ -48,7 +48,7 @@ def test_local_ui_can_route_failure_to_needs_input(tmp_path: Path) -> None:
     assert result["message"] == "Started fake run for LOCAL-1."
     assert result["items"][0]["state"] == "Running"
 
-    terminal = wait_for_state(board, "Needs Input")
+    terminal = wait_for_state(board, "Needs Human Input")
     assert terminal["items"][0]["run"]["status"] == "rework"
     assert terminal["items"][0]["run"]["error"] == "run failed"
     assert "codex-fleet needs human input" in "\n".join(terminal["items"][0]["comments"])

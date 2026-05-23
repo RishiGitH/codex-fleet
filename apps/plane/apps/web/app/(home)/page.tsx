@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 
 import { CodexFleetLocalApi, ensureCodexFleetLocalConnection } from "@/app/codex-fleet/local-api";
+import type { CodexFleetProject } from "@/app/codex-fleet/local-api";
 
 type LocalSettings = {
   apiUrl: string;
@@ -11,6 +12,15 @@ type LocalSettings = {
 
 const DEFAULT_API_URL = "http://127.0.0.1:18790";
 const DEFAULT_DASHBOARD_PATH = "/codex-fleet/dashboard";
+
+function isFallbackDashboardPath(path: string): boolean {
+  return path.replace(/^\/+/, "").replace(/\/+$/, "") === "codex-fleet/dashboard";
+}
+
+function projectBoardPath(project: CodexFleetProject): string | null {
+  if (!project.can_run || !project.plane_workspace_slug || !project.plane_project_id) return null;
+  return `${project.plane_workspace_slug}/projects/${project.plane_project_id}/issues/`;
+}
 
 function readLocalSettings(): LocalSettings {
   if (typeof window === "undefined") {
@@ -82,9 +92,14 @@ function HomePage() {
     setIsOpeningDashboard(true);
     setConnectionMessage("");
     try {
-      const result = await new CodexFleetLocalApi({ baseUrl: settings.apiUrl, token: settings.token }).planeLoginUrl(
-        nextPath
-      );
+      const api = new CodexFleetLocalApi({ baseUrl: settings.apiUrl, token: settings.token });
+      let targetPath = nextPath;
+      if (isFallbackDashboardPath(targetPath)) {
+        const projectResult = await api.projects();
+        const projectPath = projectResult.projects.map(projectBoardPath).find((path): path is string => Boolean(path));
+        if (projectPath) targetPath = projectPath;
+      }
+      const result = await api.planeLoginUrl(targetPath);
       window.location.assign(result.url);
     } catch (error) {
       setConnectionMessage(error instanceof Error ? error.message : "Could not open the connected project dashboard.");

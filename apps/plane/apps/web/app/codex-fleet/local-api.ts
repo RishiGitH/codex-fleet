@@ -151,7 +151,15 @@ export type CodexFleetAgentAnalytics = {
   runs_total: number;
   active_runs: number;
   total_tokens: number;
-  by_role: { role: string; runs: number; success: number; failed: number; active: number; cancelled: number; total_tokens: number }[];
+  by_role: {
+    role: string;
+    runs: number;
+    success: number;
+    failed: number;
+    active: number;
+    cancelled: number;
+    total_tokens: number;
+  }[];
   recent_events: CodexFleetRunEvent[];
 };
 
@@ -232,11 +240,13 @@ export class CodexFleetLocalApiError extends Error {
 export type CodexFleetRunOptions = {
   fake: boolean;
   fake_succeed?: boolean;
+  target_branch?: string;
 };
 
 export type CodexFleetProjectRef = number | { plane_project_id: string };
 
 export const DEFAULT_CODEX_FLEET_API_URL = "http://127.0.0.1:18790";
+export const EXPECTED_CODEX_FLEET_API_BUILD = "codex-fleet-api-root-workspace-delivery-v2";
 
 export type CodexFleetLocalConnection = {
   apiUrl: string;
@@ -283,22 +293,35 @@ export async function ensureCodexFleetLocalConnection(): Promise<CodexFleetLocal
       hash.delete("code");
       hash.set("apiUrl", apiUrl);
       const fragment = hash.toString();
-      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${fragment ? `#${fragment}` : ""}`);
+      window.history.replaceState(
+        null,
+        "",
+        `${window.location.pathname}${window.location.search}${fragment ? `#${fragment}` : ""}`
+      );
       connection = { apiUrl, token };
     } catch (error) {
-      const storedApiUrl = window.localStorage.getItem(API_URL_STORAGE_KEY) || connection.apiUrl || DEFAULT_CODEX_FLEET_API_URL;
+      const storedApiUrl =
+        window.localStorage.getItem(API_URL_STORAGE_KEY) || connection.apiUrl || DEFAULT_CODEX_FLEET_API_URL;
       const storedToken = window.localStorage.getItem(TOKEN_STORAGE_KEY) || "";
       if (error instanceof CodexFleetLocalApiError && error.code === "auth_missing" && storedToken) {
         hash.delete("code");
         hash.set("apiUrl", storedApiUrl);
         const fragment = hash.toString();
-        window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${fragment ? `#${fragment}` : ""}`);
+        window.history.replaceState(
+          null,
+          "",
+          `${window.location.pathname}${window.location.search}${fragment ? `#${fragment}` : ""}`
+        );
         connection = { apiUrl: storedApiUrl, token: storedToken };
       } else if (error instanceof CodexFleetLocalApiError && error.code === "auth_missing") {
         hash.delete("code");
         hash.set("apiUrl", storedApiUrl);
         const fragment = hash.toString();
-        window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${fragment ? `#${fragment}` : ""}`);
+        window.history.replaceState(
+          null,
+          "",
+          `${window.location.pathname}${window.location.search}${fragment ? `#${fragment}` : ""}`
+        );
         connection = { apiUrl: storedApiUrl, token: "" };
       } else {
         return {
@@ -459,7 +482,9 @@ export class CodexFleetLocalApi {
     });
   }
 
-  async projectSettings(projectId: number | string): Promise<{ project: CodexFleetProject; settings: CodexFleetProjectSettings }> {
+  async projectSettings(
+    projectId: number | string
+  ): Promise<{ project: CodexFleetProject; settings: CodexFleetProjectSettings }> {
     return this.request(`/api/projects/${encodeURIComponent(String(projectId))}/fleet-settings`);
   }
 
@@ -473,6 +498,10 @@ export class CodexFleetLocalApi {
 
   async worktrees(projectId: number | string): Promise<{ worktrees: CodexFleetWorktree[] }> {
     return this.request(`/api/projects/${encodeURIComponent(String(projectId))}/worktrees`);
+  }
+
+  async branches(projectId: number | string): Promise<{ branches: { name: string; current: boolean }[] }> {
+    return this.request(`/api/projects/${encodeURIComponent(String(projectId))}/branches`);
   }
 
   async projectRevision(projectId: number | string): Promise<{ revision: number }> {
@@ -497,11 +526,20 @@ export class CodexFleetLocalApi {
     return this.request(withProjectRef(`/api/runs/${encodeURIComponent(runId)}`, project));
   }
 
-  async runTranscript(runId: string, project?: CodexFleetProjectRef, view: "chat" | "timeline" | "raw" = "chat"): Promise<{ messages: CodexFleetRunMessage[] }> {
-    return this.request(withProjectRef(`/api/runs/${encodeURIComponent(runId)}/transcript?view=${encodeURIComponent(view)}`, project));
+  async runTranscript(
+    runId: string,
+    project?: CodexFleetProjectRef,
+    view: "chat" | "timeline" | "raw" = "chat"
+  ): Promise<{ messages: CodexFleetRunMessage[] }> {
+    return this.request(
+      withProjectRef(`/api/runs/${encodeURIComponent(runId)}/transcript?view=${encodeURIComponent(view)}`, project)
+    );
   }
 
-  async completeDelivery(deliveryTaskId: string, project?: CodexFleetProjectRef): Promise<{ ok: boolean; state: string; error?: string }> {
+  async completeDelivery(
+    deliveryTaskId: string,
+    project?: CodexFleetProjectRef
+  ): Promise<{ ok: boolean; state: string; error?: string }> {
     const body = typeof project === "number" ? { project_id: project } : project || {};
     return this.request(`/api/delivery/${encodeURIComponent(deliveryTaskId)}/complete`, {
       method: "POST",
@@ -517,7 +555,11 @@ export class CodexFleetLocalApi {
     return this.request(withProjectRef("/api/work-items/ready", project));
   }
 
-  async createWorkItem(body: { title: string; description?: string; project_id?: number }): Promise<{ item: CodexFleetWorkItem }> {
+  async createWorkItem(body: {
+    title: string;
+    description?: string;
+    project_id?: number;
+  }): Promise<{ item: CodexFleetWorkItem }> {
     return this.request("/api/work-items", {
       method: "POST",
       body,
@@ -566,36 +608,58 @@ export class CodexFleetLocalApi {
     });
   }
 
-  async runStatus(workItemId: string, project?: CodexFleetProjectRef): Promise<{ run: CodexFleetRun | null }> {
+  async runStatus(
+    workItemId: string,
+    project?: CodexFleetProjectRef
+  ): Promise<{
+    run: CodexFleetRun | null;
+    proof_run?: CodexFleetRun | null;
+    proof_pack?: Record<string, unknown> | null;
+  }> {
     return this.request(withProjectRef(`/api/work-items/${encodeURIComponent(workItemId)}/run-status`, project));
   }
 
-  async planWorkItem(workItemId: string, project?: CodexFleetProjectRef): Promise<{ dispatched: boolean; message: string; run: CodexFleetRun | null }> {
+  async planWorkItem(
+    workItemId: string,
+    project?: CodexFleetProjectRef
+  ): Promise<{ dispatched: boolean; message: string; run: CodexFleetRun | null }> {
     return this.request(`/api/work-items/${encodeURIComponent(workItemId)}/plan`, {
       method: "POST",
       body: projectRefBody(project),
     });
   }
 
-  async retryWorkItem(workItemId: string, project?: CodexFleetProjectRef): Promise<{ ok: boolean; item: CodexFleetWorkItem; previous_run: CodexFleetRun | null; state: string }> {
+  async retryWorkItem(
+    workItemId: string,
+    project?: CodexFleetProjectRef
+  ): Promise<{ ok: boolean; item: CodexFleetWorkItem; previous_run: CodexFleetRun | null; state: string }> {
     return this.request(`/api/work-items/${encodeURIComponent(workItemId)}/retry`, {
       method: "POST",
       body: projectRefBody(project),
     });
   }
 
-  async cancelWorkItem(workItemId: string, project?: CodexFleetProjectRef): Promise<{ ok: boolean; item: CodexFleetWorkItem; run: CodexFleetRun | null; state: string }> {
+  async cancelWorkItem(
+    workItemId: string,
+    project?: CodexFleetProjectRef
+  ): Promise<{ ok: boolean; item: CodexFleetWorkItem; run: CodexFleetRun | null; state: string }> {
     return this.request(`/api/work-items/${encodeURIComponent(workItemId)}/cancel`, {
       method: "POST",
       body: projectRefBody(project),
     });
   }
 
-  async workItemChildren(workItemId: string, project?: CodexFleetProjectRef): Promise<{ children: CodexFleetTaskMetadata[] }> {
+  async workItemChildren(
+    workItemId: string,
+    project?: CodexFleetProjectRef
+  ): Promise<{ children: CodexFleetTaskMetadata[] }> {
     return this.request(withProjectRef(`/api/work-items/${encodeURIComponent(workItemId)}/children`, project));
   }
 
-  async workItemParent(workItemId: string, project?: CodexFleetProjectRef): Promise<{ parent: CodexFleetTaskMetadata | null }> {
+  async workItemParent(
+    workItemId: string,
+    project?: CodexFleetProjectRef
+  ): Promise<{ parent: CodexFleetTaskMetadata | null }> {
     return this.request(withProjectRef(`/api/work-items/${encodeURIComponent(workItemId)}/parent`, project));
   }
 
@@ -603,7 +667,21 @@ export class CodexFleetLocalApi {
     return this.request(withProjectRef(`/api/work-items/${encodeURIComponent(workItemId)}/graph`, project));
   }
 
-  async createDeliveryTask(workItemId: string, project?: CodexFleetProjectRef): Promise<{ ok: boolean; item: CodexFleetWorkItem }> {
+  async updateWorkItemWorkspaceSettings(
+    workItemId: string,
+    settings: { target_branch: string; work_branch?: string },
+    project?: CodexFleetProjectRef
+  ): Promise<{ ok: boolean; settings: Record<string, unknown> }> {
+    return this.request(`/api/work-items/${encodeURIComponent(workItemId)}/workspace-settings`, {
+      method: "PATCH",
+      body: { ...settings, ...projectRefBody(project) },
+    });
+  }
+
+  async createDeliveryTask(
+    workItemId: string,
+    project?: CodexFleetProjectRef
+  ): Promise<{ ok: boolean; item: CodexFleetWorkItem }> {
     return this.request(`/api/work-items/${encodeURIComponent(workItemId)}/delivery-task`, {
       method: "POST",
       body: projectRefBody(project),
@@ -621,19 +699,18 @@ export class CodexFleetLocalApi {
     });
   }
 
-  async artifactBlob(
-    runId: string,
-    artifactId: number,
-    project?: CodexFleetProjectRef
-  ): Promise<Blob> {
+  async artifactBlob(runId: string, artifactId: number, project?: CodexFleetProjectRef): Promise<Blob> {
     const headers = new Headers();
     if (this.token) headers.set("X-Codex-Fleet-Token", this.token);
     let response: Response;
     try {
-      response = await fetch(`${this.baseUrl}${withProjectRef(`/api/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(String(artifactId))}`, project)}`, {
-        method: "GET",
-        headers,
-      });
+      response = await fetch(
+        `${this.baseUrl}${withProjectRef(`/api/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(String(artifactId))}`, project)}`,
+        {
+          method: "GET",
+          headers,
+        }
+      );
     } catch {
       throw new CodexFleetLocalApiError(
         `Cannot reach codex-fleet local API at ${this.baseUrl}. Start codex-fleet from your terminal with make up and use the browser window it opens.`,

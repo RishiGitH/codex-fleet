@@ -102,7 +102,7 @@ class CodexAppServerRunner(Runner):
             install_needs_input = NeedsInput(
                 question=f"Dependency installation failed before Codex could run: {install_error}",
                 needed_to_continue=True,
-                suggested_state=WorkItemState.NEEDS_INPUT.value,
+                suggested_state=WorkItemState.NEEDS_HUMAN_INPUT.value,
             )
             return RunResult(
                 success=False,
@@ -151,7 +151,7 @@ class CodexAppServerRunner(Runner):
                     "Return a codex-fleet-planner-output JSON block with at least one task."
                 ),
                 needed_to_continue=True,
-                suggested_state=WorkItemState.NEEDS_INPUT.value,
+                suggested_state=WorkItemState.NEEDS_HUMAN_INPUT.value,
             )
         token_usage = parse_token_usage(transcript_text)
         proof_result = _collect_proof_output(workspace, run_id=self.run_id or item.safe_identifier)
@@ -775,7 +775,7 @@ def parse_planner_contract_failure(output: str, *, require_output: bool = False)
         return NeedsInput(
             question="Planner output was invalid: missing codex-fleet-planner-output JSON block.",
             needed_to_continue=True,
-            suggested_state=WorkItemState.NEEDS_INPUT.value,
+            suggested_state=WorkItemState.NEEDS_HUMAN_INPUT.value,
         )
     for block in blocks:
         try:
@@ -784,7 +784,7 @@ def parse_planner_contract_failure(output: str, *, require_output: bool = False)
             return NeedsInput(
                 question=f"Planner output was invalid: {exc}",
                 needed_to_continue=True,
-                suggested_state=WorkItemState.NEEDS_INPUT.value,
+                suggested_state=WorkItemState.NEEDS_HUMAN_INPUT.value,
             )
     return None
 
@@ -855,7 +855,7 @@ def parse_needs_input(output: str) -> NeedsInput | None:
             suggested_state=(
                 suggested_state.strip()
                 if isinstance(suggested_state, str) and suggested_state.strip()
-                else WorkItemState.NEEDS_INPUT.value
+                else WorkItemState.NEEDS_HUMAN_INPUT.value
             ),
         )
     return None

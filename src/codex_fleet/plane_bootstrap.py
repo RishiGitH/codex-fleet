@@ -5,34 +5,25 @@ from dataclasses import dataclass
 import httpx
 
 from codex_fleet.plane import PlaneClient
+from codex_fleet.state_policy import CANONICAL_HUMAN_INPUT_STATE, canonical_board_states
 
-REQUIRED_STATES: tuple[str, ...] = (
-    "Backlog",
-    "Ready",
-    "Planning",
-    "Running",
-    "Needs Input",
-    "Human Review",
-    "Done",
-)
+REQUIRED_STATES: tuple[str, ...] = canonical_board_states()
 
 STATE_GROUPS: dict[str, str] = {
     "Backlog": "backlog",
-    "Planning": "started",
     "Ready": "unstarted",
     "Running": "started",
-    "Needs Input": "started",
-    "Human Review": "started",
+    CANONICAL_HUMAN_INPUT_STATE: "started",
+    "Merge": "started",
     "Done": "completed",
 }
 
 STATE_COLORS: dict[str, str] = {
     "Backlog": "#6B7280",
-    "Planning": "#14B8A6",
     "Ready": "#3B82F6",
     "Running": "#F59E0B",
-    "Needs Input": "#EC4899",
-    "Human Review": "#8B5CF6",
+    CANONICAL_HUMAN_INPUT_STATE: "#EC4899",
+    "Merge": "#22C55E",
     "Done": "#10B981",
 }
 
@@ -48,7 +39,10 @@ REQUIRED_LABELS: dict[str, str] = {
     "agent-security-reviewer": "#EF4444",
     "agent-token-reviewer": "#EC4899",
     "agent-delivery-manager": "#64748B",
-    "needs-input": "#EC4899",
+    "needs-human-input": "#EC4899",
+    "human-decision-needed": "#EC4899",
+    "review-proof": "#8B5CF6",
+    "ready-to-merge": "#22C55E",
 }
 
 

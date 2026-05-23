@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { MouseEvent } from "react";
 
 import { CodexFleetLocalApi } from "./local-api";
 import type { CodexFleetHarness, CodexFleetProject } from "./local-api";
@@ -17,6 +18,11 @@ const readBootstrapParams = (): BootstrapParams => {
     path: params.get("path") ?? "",
     token: params.get("token") ?? window.localStorage.getItem("codexFleetLocalToken") ?? "",
   };
+};
+
+const projectBoardPath = (project: CodexFleetProject): string | null => {
+  if (!project.can_run || !project.plane_workspace_slug || !project.plane_project_id) return null;
+  return `${project.plane_workspace_slug}/projects/${project.plane_project_id}/issues/`;
 };
 
 export default function CodexFleetOnboarding() {
@@ -74,6 +80,23 @@ export default function CodexFleetOnboarding() {
     token: token.trim(),
   }).toString()}`;
 
+  const openProjectDashboard = async (event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setMessage("Opening Plane board...");
+    try {
+      if (token.trim()) window.localStorage.setItem("codexFleetLocalToken", token.trim());
+      if (apiUrl.trim()) window.localStorage.setItem("codexFleetLocalApiUrl", apiUrl.trim());
+      const projectResult = await api().projects();
+      const boardPath = projectResult.projects.map(projectBoardPath).find((candidate): candidate is string => Boolean(candidate));
+      const result = await api().planeLoginUrl(boardPath || "codex-fleet/dashboard");
+      window.location.assign(result.url);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not open the Plane board.");
+      setBusy(false);
+    }
+  };
+
   const applyProjectHarness = async () => {
     if (!project) return;
     setBusy(true);
@@ -109,6 +132,7 @@ export default function CodexFleetOnboarding() {
             <a
               className="flex h-11 items-center justify-center rounded-md bg-cyan-300 px-4 text-sm font-semibold text-slate-950"
               href={dashboardUrl}
+              onClick={openProjectDashboard}
             >
               Open project dashboard
             </a>

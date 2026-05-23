@@ -844,7 +844,7 @@ def write_plane_config(
         "tracker": {
             "kind": "plane",
             "active_states": ["Ready"],
-            "handoff_states": ["Human Review"],
+            "handoff_states": ["Needs Human Input"],
             "terminal_states": ["Done", "Cancelled"],
             "plane_base_url": base_url,
             "plane_api_key": api_key_ref,

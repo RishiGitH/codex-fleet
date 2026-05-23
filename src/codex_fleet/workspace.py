@@ -24,13 +24,22 @@ class WorktreeManager:
         self.root = root.expanduser().absolute()
 
     def prepare(self, item: WorkItem, *, base_branch: str | None = None) -> Workspace:
+        return self.prepare_named(
+            workspace_key=item.safe_identifier,
+            branch_name=item.branch_name or f"codex-fleet/{item.safe_identifier}",
+            base_branch=base_branch,
+        )
+
+    def prepare_named(self, *, workspace_key: str, branch_name: str, base_branch: str | None = None) -> Workspace:
         self._validate_repo()
         self.root.mkdir(parents=True, exist_ok=True)
-        branch = item.branch_name or f"codex-fleet/{item.safe_identifier}"
-        path = (self.root / self.repo.name / item.safe_identifier).absolute()
+        safe_key = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in workspace_key)
+        branch = branch_name
+        path = (self.root / self.repo.name / safe_key).absolute()
         self._ensure_under_root(path)
 
         if path.exists():
+            self._validate_existing_workspace(path, branch)
             if base_branch:
                 self._fast_forward_existing(path, base_branch)
             return Workspace(path=path, branch_name=branch, created_now=False)
@@ -47,7 +56,8 @@ class WorktreeManager:
                 if retry_primary.returncode == 0:
                     return Workspace(path=path, branch_name=branch, created_now=True)
                 result = retry_primary
-            # Branch may already exist from a previous failed attempt. Try attaching the worktree.
+            # Branch may already exist from a previous attempt. Reattach the
+            # canonical path instead of creating a suffixed branch.
             fallback = subprocess.run(
                 ["git", "worktree", "add", str(path), branch],
                 cwd=self.repo,
@@ -80,27 +90,12 @@ class WorktreeManager:
                     return Workspace(path=path, branch_name=branch, created_now=True)
                 fallback = forced_fallback
 
-            retry = self._try_suffixed_branch(path, branch, base_branch=base_branch)
-            if retry is None:
-                raise WorkspaceError(
-                    "Failed to create git worktree. "
-                    f"primary={result.stderr.strip()} fallback={fallback.stderr.strip()}"
-                )
-            return retry
+            raise WorkspaceError(
+                "Failed to create canonical git worktree. "
+                "codex-fleet will not create suffixed retry branches automatically. "
+                f"branch={branch} path={path} primary={result.stderr.strip()} fallback={fallback.stderr.strip()}"
+            )
         return Workspace(path=path, branch_name=branch, created_now=True)
-
-    def _try_suffixed_branch(self, path: Path, branch_prefix: str, *, base_branch: str | None = None) -> Workspace | None:
-        for index in range(2, 20):
-            branch = f"{branch_prefix}-{index}"
-            retry_path = path.with_name(f"{path.name}-{index}")
-            self._ensure_under_root(retry_path)
-            command = ["git", "worktree", "add", "-b", branch, str(retry_path)]
-            if base_branch:
-                command.append(base_branch)
-            result = subprocess.run(command, cwd=self.repo, text=True, capture_output=True, check=False)
-            if result.returncode == 0:
-                return Workspace(path=retry_path, branch_name=branch, created_now=True)
-        return None
 
     def _fast_forward_existing(self, path: Path, base_branch: str) -> None:
         result = subprocess.run(
@@ -115,6 +110,20 @@ class WorktreeManager:
                 "Existing worktree could not fast-forward to dependency branch. "
                 f"base_branch={base_branch} stderr={result.stderr.strip()}"
             )
+
+    def _validate_existing_workspace(self, path: Path, branch: str) -> None:
+        result = subprocess.run(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            cwd=path,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise WorkspaceError(f"Workspace path exists but is not a git checkout: {path}")
+        current = result.stdout.strip()
+        if current != branch:
+            raise WorkspaceError(f"Workspace path is checked out on {current}, expected {branch}: {path}")
 
     def _looks_like_stale_worktree(self, stderr: str) -> bool:
         lowered = stderr.lower()

@@ -4,12 +4,12 @@ codex-fleet uses Plane as the visible control plane. Humans create top-level wor
 
 ## Workflow Modes
 
-- `execute_only`: create one implementer child task and run that child. The parent moves to Human Review after the required child succeeds.
-- `plan_only`: run a planner child task, create child tasks in Backlog/Todo, and leave the parent in Planning.
-- `plan_execute`: run a planner child task, create eligible child tasks, auto-run within depth and parallel limits, and move the parent to Human Review.
-- `full_auto`: run planner, scout/implementer/reviewer children, move the parent to Done when required children pass, and create a delivery task.
+- `execute_only`: create one implementer child task and run that child. The parent moves to Needs Human Input after the required child succeeds so the human can review proof.
+- `plan_only`: run a planner child task, create child tasks in Backlog/Todo, and leave the parent in Running.
+- `plan_execute`: run a planner child task, create eligible child tasks, auto-run within depth and parallel limits, and move the parent to Needs Human Input.
+- `full_auto`: run planner, scout/implementer/reviewer children, then move the parent to Needs Human Input for human proof review.
 
-Only `full_auto` can move a parent to Done automatically. No mode pushes, merges, deploys, or opens a pull request by default.
+No mode pushes, merges, deploys, or opens a pull request until a human moves the original task to Merge and the project delivery policy allows that action.
 
 ## Task Graph
 
@@ -48,7 +48,7 @@ Planner output is structured JSON only. The Codex CLI runner parses one fenced `
 ```
 ````
 
-Invalid planner output creates a blocker and moves the task to Rework/Needs Input. Planners do not edit files. Implementers work only on assigned tasks. Reviewers report findings only. Delivery managers prepare instructions only.
+Invalid planner output creates a blocker and moves the task to Rework/Needs Human Input. Planners do not edit files. Implementers work only on assigned tasks. Reviewers report findings only. Delivery managers prepare instructions only.
 
 ## State Ownership
 
@@ -58,13 +58,13 @@ Plane users and Plane UI can create tasks, edit tasks, move tasks to Ready, and 
 Ready -> Running -> isolated worktree -> Codex runner -> evidence collection
 ```
 
-Successful child work moves to Human Review. Failed work moves to Rework. Local setup/auth/config failures move to Blocked. User questions move to Needs Input.
+Successful root work moves to Needs Human Input for proof review. Child agent work normally moves to Done. Legacy `Needs Input` and `Human Review` states are normalized to Needs Human Input for older boards. Failed work moves to Rework. Local setup/auth/config failures move to Blocked. User questions move to Needs Human Input.
 
-Planning parents are reconciled before dispatch:
+Running parents are reconciled before dispatch:
 
-- all required children passed: parent moves to Human Review, or Done in `full_auto`
+- all required children passed: parent moves to Needs Human Input for review
 - any required child failed/cancelled/needs input: parent moves to Blocked with a clear comment
-- children still active: parent stays Planning
+- children still active: parent stays Running
 
 Max depth and max parallel agents are enforced by daemon code, not only prompt text.
 
@@ -88,5 +88,5 @@ Retry releases the latest claim, records a retry event, comments in Plane, and m
 
 - Plane web never shells out or starts Codex directly.
 - codex-fleet never broad-mounts the filesystem by default.
-- codex-fleet does not auto-merge, deploy, push, or create PRs.
-- GitHub is optional; delivery tasks include local merge instructions when no remote exists.
+- codex-fleet merges only after a human moves the original task to Merge.
+- GitHub is optional; PR and deploy delivery modes require explicit project configuration.

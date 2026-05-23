@@ -36,7 +36,7 @@ import { getGroupByColumns, isWorkspaceLevel, getApproximateCardHeight } from ".
 import { HeaderGroupByCard } from "./headers/group-by-card";
 import { KanbanGroup } from "./kanban-group";
 
-const CODEX_FLEET_BOARD_STATES = ["Backlog", "Ready", "Planning", "Running", "Needs Input", "Human Review", "Done"];
+const CODEX_FLEET_BOARD_STATES = ["Backlog", "Ready", "Running", "Needs Human Input", "Merge", "Done"];
 const CODEX_FLEET_BOARD_STATE_ORDER = new Map(CODEX_FLEET_BOARD_STATES.map((state, index) => [state.toLowerCase(), index]));
 
 export interface IKanBan {

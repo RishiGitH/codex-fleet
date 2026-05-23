@@ -525,7 +525,7 @@ def test_local_api_exposes_stored_runs(tmp_path: Path) -> None:
         run_id="run-1",
         item_id="item-1",
         identifier="CF-1",
-        status="human_review",
+        status="needs_human_input",
         branch_name="codex-fleet/CF-1",
         worktree_path="/tmp/worktree",
         runner_name="CodexCliRunner",
@@ -536,7 +536,7 @@ def test_local_api_exposes_stored_runs(tmp_path: Path) -> None:
         settings={"workflow_mode": "plan_execute"},
         token_usage={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
     )
-    store.add_event("run-1", "completed", {"state": "Human Review"})
+    store.add_event("run-1", "completed", {"state": "Needs Human Input"})
     store.add_artifact("run-1", str(artifact_path), size_bytes=14, sha256="abc123")
     server = create_local_api_server(tmp_path, port=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -553,7 +553,7 @@ def test_local_api_exposes_stored_runs(tmp_path: Path) -> None:
         artifact = _raw_request(f"{base_url}/api/runs/run-1/artifacts/{run['run']['artifacts'][0]['id']}", token=server.token)
 
         assert runs["runs"][0]["id"] == "run-1"
-        assert run["run"]["status"] == "human_review"
+        assert run["run"]["status"] == "needs_human_input"
         assert run["run"]["runner_name"] == "CodexCliRunner"
         assert run["run"]["agent_role"] == "implementer"
         assert run["run"]["agent_name"] == "Implementer"
@@ -568,7 +568,7 @@ def test_local_api_exposes_stored_runs(tmp_path: Path) -> None:
         assert run["run"]["artifacts"][0]["size_bytes"] == 14
         assert run["run"]["artifacts"][0]["sha256"] == "abc123"
         assert status["run"]["id"] == "run-1"
-        assert status["run"]["events"][0]["payload"] == {"state": "Human Review"}
+        assert status["run"]["events"][0]["payload"] == {"state": "Needs Human Input"}
         assert run_events["events"][0]["kind"] == "completed"
         assert events["events"][0]["run_id"] == "run-1"
         assert analytics["analytics"]["runs_total"] == 1
@@ -675,8 +675,8 @@ def test_local_api_can_retry_and_cancel_runs(tmp_path: Path) -> None:
         )
 
         assert cancel["run"]["status"] == "cancelled"
-        assert cancel["state"] == "Needs Input"
-        assert local_items.fetch_items_by_ids(["memory-1"])[0].state == "Needs Input"
+        assert cancel["state"] == "Needs Human Input"
+        assert local_items.fetch_items_by_ids(["memory-1"])[0].state == "Needs Human Input"
         assert any(event["kind"] == "cancelled" for event in cancel["run"]["events"])
 
         local_items.update_item_state("memory-1", "Running")
@@ -686,8 +686,8 @@ def test_local_api_can_retry_and_cancel_runs(tmp_path: Path) -> None:
             token=server.token,
             payload={},
         )
-        assert item_cancel["state"] == "Needs Input"
-        assert item_cancel["item"]["state"] == "Needs Input"
+        assert item_cancel["state"] == "Needs Human Input"
+        assert item_cancel["item"]["state"] == "Needs Human Input"
     finally:
         server.shutdown()
         thread.join(timeout=5)
@@ -703,6 +703,17 @@ def test_local_api_exposes_work_item_parent_and_children(tmp_path: Path) -> None
         settings={"workflow_mode": "full_auto"},
     )
     store.upsert_task_metadata(
+        item_id="planner-1",
+        source="agent-followup",
+        depth=1,
+        parent_item_id="parent-1",
+        parent_identifier="CF-1",
+        parent_run_id="run-1",
+        created_by_run_id="run-1",
+        role="planner",
+        settings={"role": "planner"},
+    )
+    store.upsert_task_metadata(
         item_id="child-1",
         source="agent-followup",
         depth=1,
@@ -715,10 +726,18 @@ def test_local_api_exposes_work_item_parent_and_children(tmp_path: Path) -> None
         settings={"role": "implementer"},
     )
     store.upsert_run(
+        run_id="run-planner",
+        item_id="planner-1",
+        identifier="CF-PLAN",
+        status="done",
+        agent_role="planner",
+        settings={"proof_kind": "transcript_only", "proof_status": "transcript_only"},
+    )
+    store.upsert_run(
         run_id="run-proof",
         item_id="child-1",
         identifier="CF-2",
-        status="human_review",
+        status="needs_human_input",
         branch_name="codex-fleet/CF-2",
         worktree_path=str(tmp_path / ".codex-fleet" / "workspaces" / "CF-2"),
         runner_name="CodexAppServerRunner",
@@ -745,15 +764,23 @@ def test_local_api_exposes_work_item_parent_and_children(tmp_path: Path) -> None
         children = _json_request(f"{base_url}/api/work-items/parent-1/children", token=server.token)
         parent = _json_request(f"{base_url}/api/work-items/child-1/parent", token=server.token)
         graph = _json_request(f"{base_url}/api/work-items/parent-1/graph", token=server.token)
+        status = _json_request(f"{base_url}/api/work-items/parent-1/run-status", token=server.token)
         dashboard = _json_request(f"{base_url}/api/projects/current/fleet-dashboard", token=server.token)
 
-        assert children["children"][0]["item_id"] == "child-1"
-        assert children["children"][0]["role"] == "implementer"
-        assert children["children"][0]["depends_on"] == ["dep-1"]
+        implementer_child = next(child for child in children["children"] if child["item_id"] == "child-1")
+        assert implementer_child["role"] == "implementer"
+        assert implementer_child["depends_on"] == ["dep-1"]
         assert parent["parent"]["parent_item_id"] == "parent-1"
         assert parent["parent"]["settings"] == {"role": "implementer"}
         assert graph["graph"]["root"]["item_id"] == "parent-1"
-        assert graph["graph"]["children"][0]["item_id"] == "child-1"
+        assert {child["item_id"] for child in graph["graph"]["children"]} == {"planner-1", "child-1"}
+        assert status["run"] is None
+        assert status["proof_run"]["id"] == "run-proof"
+        assert status["proof_run"]["identifier"] == "CF-2"
+        assert status["proof_pack"]["status"] == "passed"
+        assert status["proof_pack"]["video_url"] == "http://127.0.0.1:48111/preview.webm"
+        assert status["proof_pack"]["primary_task"] == "CF-2"
+        assert status["proof_pack"]["primary_task"] != "CF-PLAN"
         assert dashboard["dashboard"]["root_tasks"][0]["item_id"] == "parent-1"
         assert dashboard["dashboard"]["token_usage"] == {"status": "Unavailable"}
         proof = dashboard["dashboard"]["proof_pack"]
@@ -874,7 +901,7 @@ def test_local_api_runs_specific_memory_work_item(tmp_path: Path) -> None:
         run = _json_request(f"{base_url}/api/runs/{result['run']['id']}", token=server.token)
 
         assert result["dispatched"] is True
-        assert result["run"]["status"] == "human_review"
+        assert result["run"]["status"] == "needs_human_input"
         assert any(event["kind"] == "completed" for event in result["run"]["events"])
         assert result["run"]["artifacts"]
         assert run["run"]["item_id"] == "memory-1"
@@ -901,7 +928,7 @@ def test_local_api_lists_and_runs_next_ready_item(tmp_path: Path) -> None:
         assert ready["items"][0]["identifier"] == "CF-1"
         assert result["dispatched"] is True
         assert result["run"]["identifier"] == "CF-1"
-        assert result["run"]["status"] == "human_review"
+        assert result["run"]["status"] == "needs_human_input"
         assert result["run"]["worktree_path"]
 
         ready_after_run = _json_request(f"{base_url}/api/work-items/ready", token=server.token)
@@ -972,7 +999,7 @@ def test_local_api_product_run_aliases_use_orchestrator_path(tmp_path: Path) -> 
 
         assert first["dispatched"] is True
         assert first["run"]["item_id"] == "memory-1"
-        assert first["run"]["status"] == "human_review"
+        assert first["run"]["status"] == "needs_human_input"
         assert second["dispatched"] is False
     finally:
         server.shutdown()
@@ -1001,7 +1028,7 @@ def test_local_api_can_target_registered_project_for_ready_items_and_runs(tmp_pa
 
         assert ready["items"][0]["identifier"] == "CF-1"
         assert result["dispatched"] is True
-        assert result["run"]["status"] == "human_review"
+        assert result["run"]["status"] == "needs_human_input"
         assert result["run"]["worktree_path"].startswith(str(project_dir / ".codex-fleet" / "workspaces"))
         assert project_runs["runs"][0]["id"] == result["run"]["id"]
         assert root_runs["runs"] == []
@@ -1072,7 +1099,7 @@ def test_local_api_can_run_next_ready_item_to_rework(tmp_path: Path) -> None:
         assert result["run"]["status"] == "rework"
         assert result["run"]["error"] == "configured failure"
         failed = [event for event in run["run"]["events"] if event["kind"] == "failed"]
-        assert failed[-1]["payload"]["state"] == "Needs Input"
+        assert failed[-1]["payload"]["state"] == "Needs Human Input"
         assert failed[-1]["payload"]["run_status"] == "rework"
 
         ready_after_run = _json_request(f"{base_url}/api/work-items/ready", token=server.token)

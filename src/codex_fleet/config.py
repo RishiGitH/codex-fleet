@@ -7,11 +7,13 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, Field, model_validator
 
+from codex_fleet.state_policy import CANONICAL_HUMAN_INPUT_STATE
+
 
 class TrackerConfig(BaseModel):
     kind: Literal["memory", "plane"] = "memory"
     active_states: list[str] = Field(default_factory=lambda: ["Ready"])
-    handoff_states: list[str] = Field(default_factory=lambda: ["Human Review"])
+    handoff_states: list[str] = Field(default_factory=lambda: [CANONICAL_HUMAN_INPUT_STATE])
     terminal_states: list[str] = Field(default_factory=lambda: ["Done", "Cancelled"])
     plane_base_url: str | None = None
     plane_api_key: str | None = None
@@ -27,6 +29,16 @@ class AgentConfig(BaseModel):
 
 class WorkspaceConfig(BaseModel):
     root: Path = Field(default_factory=lambda: Path(".codex-fleet") / "workspaces")
+
+
+class DeliveryConfig(BaseModel):
+    mode: Literal["auto", "local_merge", "draft_pr", "auto_merge_pr", "deploy"] = "auto"
+    target_branch: str = "main"
+    merge_strategy: Literal["merge", "squash"] = "merge"
+    create_task: bool = False
+    cleanup_worktree_after_merge: bool = True
+    delete_branch_after_merge: bool = True
+    final_check_commands: list[str] = Field(default_factory=list)
 
 
 class CodexConfig(BaseModel):
@@ -67,6 +79,7 @@ class FleetConfig(BaseModel):
     tracker: TrackerConfig = Field(default_factory=TrackerConfig)
     agent: AgentConfig = Field(default_factory=AgentConfig)
     workspace: WorkspaceConfig = Field(default_factory=WorkspaceConfig)
+    delivery: DeliveryConfig = Field(default_factory=DeliveryConfig)
     codex: CodexConfig = Field(default_factory=CodexConfig)
     token: TokenConfig = Field(default_factory=TokenConfig)
 
@@ -90,6 +103,7 @@ def default_config_path(repo: Path) -> Path:
 def load_config(repo: Path, config_path: Path | None = None) -> FleetConfig:
     repo = repo.expanduser().absolute()
     load_local_secrets(repo)
+    _ensure_runtime_git_excludes(repo)
     path = config_path or default_config_path(repo)
     if not path.exists():
         return FleetConfig(repo=repo).resolved()
@@ -104,6 +118,7 @@ def load_config(repo: Path, config_path: Path | None = None) -> FleetConfig:
 
 def write_default_config(repo: Path, path: Path | None = None) -> Path:
     repo = repo.expanduser().absolute()
+    _ensure_runtime_git_excludes(repo)
     target = path or default_config_path(repo)
     if target.exists():
         return target
@@ -112,12 +127,20 @@ def write_default_config(repo: Path, path: Path | None = None) -> Path:
         "tracker:\n"
         "  kind: memory\n"
         "  active_states: [Ready]\n"
-        "  handoff_states: [Human Review]\n"
+        "  handoff_states: [Needs Human Input]\n"
         "  terminal_states: [Done, Cancelled]\n"
         "agent:\n"
         "  max_concurrent_agents: 2\n"
         "workspace:\n"
         "  root: .codex-fleet/workspaces\n"
+        "delivery:\n"
+        "  mode: auto\n"
+        "  target_branch: main\n"
+        "  merge_strategy: merge\n"
+        "  create_task: false\n"
+        "  cleanup_worktree_after_merge: true\n"
+        "  delete_branch_after_merge: true\n"
+        "  final_check_commands: []\n"
         "codex:\n"
         "  runner: app-server\n"
         "  command: codex app-server\n"
@@ -141,6 +164,37 @@ def write_default_config(repo: Path, path: Path | None = None) -> Path:
         "  graphify_command: graphify\n"
     )
     return target
+
+
+def _ensure_runtime_git_excludes(repo: Path) -> None:
+    git_dir = repo / ".git"
+    if not git_dir.exists() or not git_dir.is_dir():
+        return
+    info = git_dir / "info"
+    info.mkdir(parents=True, exist_ok=True)
+    exclude = info / "exclude"
+    existing = exclude.read_text() if exclude.exists() else ""
+    entries = [
+        ".codex-fleet/runs.sqlite3",
+        ".codex-fleet/runtime.json",
+        ".codex-fleet/artifacts/",
+        ".codex-fleet/workspaces/",
+        ".codex-fleet/tooling/",
+        ".codex-fleet/project.json",
+        ".codex-fleet/secrets.env",
+        ".codex-fleet-app-server-transcript.txt",
+        ".codex-fleet-install.log",
+        ".codex/",
+        ".agents/",
+        "node_modules/",
+        ".codex-fleet.yml",
+        "AGENTS.md",
+        "WORKFLOW.md",
+    ]
+    missing = [entry for entry in entries if entry not in existing.splitlines()]
+    if missing:
+        suffix = "" if existing.endswith("\n") or not existing else "\n"
+        exclude.write_text(existing + suffix + "\n".join(missing) + "\n")
 
 
 def write_plane_tracker_config(
@@ -169,7 +223,7 @@ def write_plane_tracker_config(
         {
             "kind": "plane",
             "active_states": tracker.get("active_states", ["Ready"]),
-            "handoff_states": tracker.get("handoff_states", ["Human Review"]),
+            "handoff_states": tracker.get("handoff_states", [CANONICAL_HUMAN_INPUT_STATE]),
             "terminal_states": tracker.get("terminal_states", ["Done", "Cancelled"]),
             "plane_base_url": base_url,
             "plane_api_key": api_key_ref,
@@ -181,6 +235,18 @@ def write_plane_tracker_config(
     raw.setdefault("repo", ".")
     raw.setdefault("agent", {"max_concurrent_agents": 1})
     raw.setdefault("workspace", {"root": ".codex-fleet/workspaces"})
+    raw.setdefault(
+        "delivery",
+        {
+            "mode": "auto",
+            "target_branch": "main",
+            "merge_strategy": "merge",
+            "create_task": False,
+            "cleanup_worktree_after_merge": True,
+            "delete_branch_after_merge": True,
+            "final_check_commands": [],
+        },
+    )
     codex = raw.get("codex")
     if not isinstance(codex, dict):
         codex = {}
