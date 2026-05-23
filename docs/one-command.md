@@ -1,6 +1,6 @@
 # One-command usage
 
-codex-fleet should feel like a modern open-source devtool: clone it, run one command, see something work.
+codex-fleet should feel like a modern source-available devtool: clone it, run one command, see something work.
 
 ## Plane-first local demo
 

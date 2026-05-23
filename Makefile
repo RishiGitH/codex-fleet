@@ -1,4 +1,4 @@
-.PHONY: install test lint doctor budget bootstrap smoke local-check full-local-check up start demo down stop restart plane-up plane-status plane-bootstrap plane-verify plane-fork-preview plane-fork-prepare docker-up docker-down
+.PHONY: install test lint typecheck doctor budget bootstrap smoke package-smoke license-boundary local-check full-local-check release-check up start demo down stop restart plane-up plane-status plane-bootstrap plane-verify plane-fork-preview plane-fork-prepare docker-up docker-down
 
 SYSTEM_PYTHON ?= python3
 PYTHON ?= .venv/bin/python
@@ -17,6 +17,9 @@ install: .venv/.installed
 lint: install
 	$(RUFF) check .
 
+typecheck: install
+	$(PYTHON) -m mypy src/codex_fleet
+
 test: install
 	$(PYTEST)
 
@@ -31,6 +34,12 @@ bootstrap: install
 
 smoke: install
 	$(PYTEST) tests/test_daemon.py tests/test_orchestrator.py
+
+package-smoke:
+	scripts/package-smoke
+
+license-boundary:
+	scripts/check-license-boundary
 
 up: install
 	PYTHONUNBUFFERED=1 $(PYTHON) -m codex_fleet up --repo . --verbose
@@ -67,9 +76,11 @@ plane-fork-preview: install
 plane-fork-prepare: install
 	$(PYTHON) -m codex_fleet plane-fork-preview --repo . --prepare-only
 
-local-check: install lint test doctor budget
+local-check: install lint typecheck test doctor budget license-boundary
 
 full-local-check: local-check smoke
+
+release-check: full-local-check package-smoke
 
 docker-up:
 	docker compose -f docker/compose.yml up --build

@@ -30,7 +30,7 @@ Plane provides:
 
 - browser board, list, and detail views
 - work items
-- workflow states, including explicit Merge approval
+- workflow states
 - comments
 - project and workspace concepts
 - human review surface
@@ -42,7 +42,7 @@ codex-fleet provides:
 - loopback local API
 - harness scanner and writer
 - deterministic task claiming
-- isolated git worktrees
+- root-owned isolated git worktrees
 - internal fake runner for tests and smoke checks
 - Codex CLI runner for normal local work
 - Codex App Server runner boundary for richer future runs
@@ -66,11 +66,11 @@ codex-fleet API
 codex-fleet daemon/orchestrator
   -> claims Ready work
   -> moves item to Running
-  -> creates isolated worktree
+  -> creates or reuses the root task worktree
   -> invokes Codex runner, or the internal fake runner in smoke mode
   -> stores evidence
   -> comments in Plane
-  -> moves item to Needs Human Input for review or Rework
+  -> moves item to Needs Human Input or Rework
 
 project registry
   -> maps local folders to Plane projects
@@ -145,7 +145,7 @@ If a dependency is missing, fail with a precise next action. Do not fail with a 
 
 ## Workflow States
 
-The required Plane states are:
+The required visible Plane states are:
 
 - Backlog
 - Ready
@@ -163,7 +163,7 @@ Workflow modes:
 - `execute_only`: create and run one implementer child task.
 - `plan_only`: run planner and create child tasks for human review.
 - `plan_execute`: run planner, create child tasks, and auto-run eligible children.
-- `full_auto`: run planner/worker/reviewer children, move parent to Needs Human Input when required children pass, and wait for human Merge approval.
+- `full_auto`: run planner/worker/reviewer children, move parent to `Needs Human Input` when required children pass, and wait for human Merge approval.
 
 ## Run State Machine
 
@@ -384,7 +384,7 @@ Required boundaries:
 - Project registration validates local paths.
 - Worktrees stay under the configured workspace root.
 - Docker operations only target local Plane runtime files needed for the branded frontend.
-- No merge, deploy, push, or PR write before the human moves the original task to Merge.
+- No default auto-merge, deploy, push, or PR write.
 
 Never expose these in API responses, terminal output, Plane comments, or docs:
 

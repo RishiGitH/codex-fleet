@@ -1,0 +1,8 @@
+<svg width="1280" height="640" viewBox="0 0 1280 640" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1280" height="640" fill="#08111F"/>
+  <rect x="80" y="80" width="1120" height="480" rx="36" fill="#101A2B" stroke="#25324A"/>
+  <image href="codex-fleet-logo.svg" x="128" y="166" width="184" height="184"/>
+  <text x="360" y="260" fill="#F8FAFC" font-family="Inter, Arial, sans-serif" font-size="72" font-weight="800">codex-fleet</text>
+  <text x="364" y="326" fill="#AEB8C8" font-family="Inter, Arial, sans-serif" font-size="34">Local control plane for Codex agent fleets.</text>
+  <text x="364" y="402" fill="#31D0AA" font-family="Inter, Arial, sans-serif" font-size="28">Plane board -> Codex agents -> proof -> Merge</text>
+</svg>

@@ -4,7 +4,7 @@ codex-fleet is a local-first control plane for Codex agent fleets.
 
 ## Vision
 
-The product should feel like a local Jira or Linear for Codex agents. A user creates or imports work items, moves one to Ready, and codex-fleet dispatches a Codex agent to work on it in an isolated git worktree. The result comes back to Needs Human Input with proof of work.
+The product should feel like a local Jira or Linear for Codex agents. A user creates or imports work items, moves one to Ready, and codex-fleet dispatches a Codex agent to work on it in a root-owned isolated git worktree. The result comes back to Needs Human Input with proof of work; moving the root task to Merge is the human approval to deliver.
 
 Plane is the local board. codex-fleet is the dispatcher. Codex is the worker. GitHub is optional review and PR infrastructure.
 
@@ -12,7 +12,7 @@ Plane is the local board. codex-fleet is the dispatcher. Codex is the worker. Gi
 
 The repo has a Python CLI, repo doctor, harness generator, memory tracker, Plane REST adapter, Plane state bootstrap, worktree manager, fake runner, Codex CLI runner as the default real runner, preserved Codex App Server runner boundary, SQLite run store, daemon loop, manual draft PR helper, Codex config, subagents, skills, token/context helpers, and local docs.
 
-Testing is local-only. There is no GitHub Actions CI.
+Testing runs locally and in GitHub Actions for public PRs.
 
 ## Important files
 

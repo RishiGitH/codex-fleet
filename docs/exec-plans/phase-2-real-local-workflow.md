@@ -7,6 +7,8 @@ Turn the Phase 1 foundation into a real local loop with Plane and Codex App Serv
 This plan is historical. The current product direction is captured in
 `docs/product-design.md`: use a shallow branded Plane fork for local product UX
 and keep codex-fleet as the orchestration engine.
+It may mention legacy workflow labels; current public workflow docs use
+`Needs Human Input -> Merge -> Done`.
 
 ## Non-goals
 
