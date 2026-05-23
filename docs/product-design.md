@@ -154,6 +154,8 @@ The required visible Plane states are:
 - Merge
 - Done
 
+Legacy states such as `Needs Input`, `Human Review`, and `Planning` are read as compatibility aliases only. New project bootstrap does not create them.
+
 Only Ready items are eligible for automatic dispatch.
 
 Workflow modes:
@@ -161,7 +163,7 @@ Workflow modes:
 - `execute_only`: create and run one implementer child task.
 - `plan_only`: run planner and create child tasks for human review.
 - `plan_execute`: run planner, create child tasks, and auto-run eligible children.
-- `full_auto`: run planner/worker/reviewer children and return the root task to `Needs Human Input`.
+- `full_auto`: run planner/worker/reviewer children, move parent to `Needs Human Input` when required children pass, and wait for human Merge approval.
 
 ## Run State Machine
 
@@ -177,19 +179,19 @@ Ready
   -> runner_event
   -> runner_completed
   -> collecting_evidence
-  -> Needs Human Input | Rework | Blocked | Cancelled
+  -> Running | Needs Human Input | Merge | Done | Rework | Blocked | Cancelled
 ```
 
 Tracker transitions:
 
 - Ready -> Running before the runner starts.
 - Running -> Needs Human Input on success.
-- Running -> Planning when a full-agent lead creates Ready child tasks.
+- Running -> Running while planner or child tasks are active.
 - Running -> Needs Human Input when Codex asks a blocking question.
 - Running -> Rework on runner failure.
 - Running -> Blocked when local setup or credentials are missing.
 - Running -> Cancelled only through explicit operator cancellation.
-- Merge is the human approval state; Done is reached after successful delivery.
+- Merge is the human-controlled delivery approval state; Done is set after codex-fleet completes the configured merge/cleanup path.
 
 Agents can produce code, summaries, verification, and artifacts. Agents do not decide final state.
 

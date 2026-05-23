@@ -46,8 +46,8 @@ export const ProjectSettingsSidebarItemCategories = observer(function ProjectSet
         />
         <SettingsSidebarItem
           as="link"
-          href="/codex-fleet/dashboard"
-          isActive={pathname === "/codex-fleet/dashboard"}
+          href={`/${workspaceSlug}/projects/${projectId}/fleet-logs/`}
+          isActive={new RegExp(`^/${workspaceSlug}/projects/${projectId}/fleet-logs/`).test(pathname)}
           icon={PROJECT_SETTINGS_ICONS.codex_fleet}
           label="Fleet Logs"
         />

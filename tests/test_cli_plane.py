@@ -854,7 +854,7 @@ def test_logs_lists_recent_runs(tmp_path: Path) -> None:
         run_id="run-1",
         item_id="item-1",
         identifier="CF-1",
-        status="human_review",
+        status="needs_human_input",
         worktree_path="/tmp/worktree",
     )
 
@@ -862,7 +862,7 @@ def test_logs_lists_recent_runs(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     assert "CF-1" in result.output
-    assert "human_review" in result.output
+    assert "needs_human_input" in result.output
 
 
 def test_down_reports_runtime_and_port_shutdown(tmp_path: Path, monkeypatch) -> None:

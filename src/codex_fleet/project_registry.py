@@ -58,6 +58,7 @@ DEFAULT_CODEX_SETTINGS: dict[str, Any] = {
     "job_timeout_seconds": 1200,
     "workflow_mode": "plan_execute",
     "agent_role": "orchestrator",
+    "target_branch": "main",
     "skill_policy": "minimal",
     "subagents_enabled": False,
     "enabled_agent_roles": ["planner", "implementer", "quality_reviewer", "test_reviewer", "delivery_manager"],
@@ -336,6 +337,8 @@ def normalize_codex_settings(raw: dict[str, Any] | None) -> dict[str, Any]:
         "workflow_mode",
         "parent_workflow_mode",
         "agent_role",
+        "target_branch",
+        "work_branch",
         "skill_policy",
         "settings_source",
     ):

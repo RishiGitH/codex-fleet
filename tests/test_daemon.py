@@ -50,7 +50,7 @@ def test_daemon_dispatches_up_to_agent_limit_per_tick(tmp_path: Path) -> None:
         ],
         active_states=["Ready"],
     )
-    daemon = FleetDaemon(config, fake_runner=True)
+    daemon = FleetDaemon(config, fake_runner=True, recover_interrupted_claims=False)
     daemon.tracker = tracker
 
     stats = daemon.run(max_ticks=1, sleep_seconds=0)
@@ -59,8 +59,8 @@ def test_daemon_dispatches_up_to_agent_limit_per_tick(tmp_path: Path) -> None:
     assert stats.dispatched == 2
     states = {item.identifier: item.state for item in tracker.fetch_all_items()}
     assert states == {
-        "CF-1": "Human Review",
-        "CF-2": "Human Review",
+        "CF-1": "Needs Human Input",
+        "CF-2": "Needs Human Input",
         "CF-3": "Ready",
     }
 
@@ -80,14 +80,14 @@ def test_daemon_releases_stale_ready_claim_and_dispatches(tmp_path: Path) -> Non
     with sqlite3.connect(store.path) as db:
         db.execute("update claims set updated_at = datetime('now', '-10 seconds') where item_id = '1'")
     tracker = MemoryTracker([WorkItem(id="1", identifier="CF-1", title="One", description=None, state="Ready")])
-    daemon = FleetDaemon(config, fake_runner=True)
+    daemon = FleetDaemon(config, fake_runner=True, recover_interrupted_claims=False)
     daemon.store = store
     daemon.tracker = tracker
 
     result = daemon.tick()
 
     assert result.dispatched is True
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Human Review"
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Needs Human Input"
     stale_run = store.get_run("stale-run")
     assert stale_run is not None
     assert stale_run.status == "stalled"
@@ -110,7 +110,7 @@ def test_daemon_reports_stale_running_claim_to_needs_input(tmp_path: Path) -> No
     with sqlite3.connect(store.path) as db:
         db.execute("update claims set updated_at = datetime('now', '-10 seconds') where item_id = '1'")
     tracker = MemoryTracker([WorkItem(id="1", identifier="CF-1", title="One", description=None, state="Running")])
-    daemon = FleetDaemon(config, fake_runner=True)
+    daemon = FleetDaemon(config, fake_runner=True, recover_interrupted_claims=False)
     daemon.store = store
     daemon.tracker = tracker
 
@@ -118,12 +118,37 @@ def test_daemon_reports_stale_running_claim_to_needs_input(tmp_path: Path) -> No
 
     assert result.dispatched is False
     assert result.message == "No candidate work items found."
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Needs Input"
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Needs Human Input"
     stale_run = store.get_run("stale-run")
     assert stale_run is not None
     assert stale_run.status == "stalled"
     assert stale_run.error is not None
     assert "released a stale run claim" in stale_run.error
+
+
+def test_daemon_retries_interrupted_running_claim_on_startup(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    init_git_repo(repo)
+    config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
+    store = RunStore(tmp_path / "runs.sqlite3")
+    store.upsert_run(run_id="interrupted-run", item_id="1", identifier="CF-1", status="running_codex")
+    assert store.try_claim_item("1", "interrupted-run") is True
+    tracker = MemoryTracker([WorkItem(id="1", identifier="CF-1", title="One", description=None, state="Running")])
+    daemon = FleetDaemon(config, fake_runner=True)
+    daemon.store = store
+    daemon.tracker = tracker
+
+    result = daemon.tick()
+
+    assert result.dispatched is True
+    assert result.run is not None
+    assert result.run.id != "interrupted-run"
+    interrupted_run = store.get_run("interrupted-run")
+    assert interrupted_run is not None
+    assert interrupted_run.status == "stalled"
+    assert [event.kind for event in store.list_events("interrupted-run")] == ["interrupted_claim_released"]
+    assert tracker.comments["1"][0].startswith("codex-fleet recovered an interrupted run claim")
 
 
 def test_daemon_moves_planning_parent_to_review_when_all_children_are_terminal(tmp_path: Path) -> None:
@@ -132,7 +157,7 @@ def test_daemon_moves_planning_parent_to_review_when_all_children_are_terminal(t
     init_git_repo(repo)
     config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
     store = RunStore(tmp_path / "runs.sqlite3")
-    store.upsert_run(run_id="parent-run", item_id="1", identifier="CF-1", status="human_review")
+    store.upsert_run(run_id="parent-run", item_id="1", identifier="CF-1", status="needs_human_input")
     store.upsert_task_metadata(
         item_id="2",
         source="agent-followup",
@@ -151,7 +176,7 @@ def test_daemon_moves_planning_parent_to_review_when_all_children_are_terminal(t
     )
     tracker = MemoryTracker(
         [
-            WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Planning"),
+            WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running"),
             WorkItem(id="2", identifier="CF-2", title="Child one", description=None, state="Done"),
             WorkItem(id="3", identifier="CF-3", title="Child two", description=None, state="Human Review"),
         ]
@@ -163,12 +188,12 @@ def test_daemon_moves_planning_parent_to_review_when_all_children_are_terminal(t
     completed = daemon.reconcile_completed_parents()
 
     assert completed == 1
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Human Review"
-    assert "all 2 child tasks reached Human Review or Done" in tracker.comments["1"][-1]
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Needs Human Input"
+    assert "all 2 child tasks reached Done or a legacy review state" in tracker.comments["1"][-1]
     assert [event.kind for event in store.list_events("parent-run")] == ["parent_children_completed"]
 
 
-def test_daemon_does_not_move_full_auto_parent_to_human_review(tmp_path: Path) -> None:
+def test_daemon_repairs_full_auto_parent_to_needs_human_input(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     init_git_repo(repo)
@@ -187,10 +212,27 @@ def test_daemon_does_not_move_full_auto_parent_to_human_review(tmp_path: Path) -
         parent_item_id="1",
         parent_identifier="CF-1",
         parent_run_id="parent-run",
+        role="test_reviewer",
+    )
+    store.upsert_run(
+        run_id="child-run",
+        item_id="2",
+        identifier="CF-2",
+        status="done",
+        agent_role="test_reviewer",
+        branch_name="codex-fleet/CF-2",
+        worktree_path=str(repo / ".codex-fleet" / "workspaces" / "CF-2"),
+        settings={
+            "preview_url": "http://127.0.0.1:4123",
+            "test_video_url": "http://127.0.0.1:48111/proof.webm",
+            "test_video_path": str(repo / ".codex-fleet" / "artifacts" / "child-run" / "proof.webm"),
+            "proof_kind": "browser_video",
+            "proof_status": "passed",
+        },
     )
     tracker = MemoryTracker(
         [
-            WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Planning"),
+            WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running"),
             WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Done"),
         ]
     )
@@ -198,12 +240,131 @@ def test_daemon_does_not_move_full_auto_parent_to_human_review(tmp_path: Path) -
     daemon.store = store
     daemon.tracker = tracker
 
-    completed = daemon.reconcile_completed_parents()
+    completed = daemon.reconcile_full_auto_completed_parents()
+    second = daemon.reconcile_full_auto_completed_parents()
+
+    assert completed == 1
+    assert second == 0
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Needs Human Input"
+    assert len(tracker.comments["1"]) == 1
+    assert "Latest proof from `CF-2` (test_reviewer):" in tracker.comments["1"][0]
+    assert "Play video" in tracker.comments["1"][0]
+    events = store.list_events("parent:1")
+    assert [event.kind for event in events] == ["full_auto_parent_completed"]
+    assert events[0].payload["proof_source_run_id"] == "child-run"
+
+
+def test_daemon_full_auto_parent_prefers_reviewer_video_over_planner_transcript(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    init_git_repo(repo)
+    config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
+    store = RunStore(tmp_path / "runs.sqlite3")
+    store.upsert_task_metadata(item_id="1", source="human-requested", depth=0, settings={"workflow_mode": "full_auto"})
+    store.upsert_task_metadata(item_id="2", source="agent-followup", depth=1, parent_item_id="1", parent_identifier="CF-1", role="planner")
+    store.upsert_task_metadata(item_id="3", source="agent-followup", depth=1, parent_item_id="1", parent_identifier="CF-1", role="test_reviewer")
+    store.upsert_run(
+        run_id="planner-run",
+        item_id="2",
+        identifier="CF-2",
+        status="done",
+        agent_role="planner",
+        settings={"proof_kind": "transcript_only", "proof_status": "transcript_only"},
+    )
+    store.upsert_run(
+        run_id="review-run",
+        item_id="3",
+        identifier="CF-3",
+        status="done",
+        agent_role="test_reviewer",
+        settings={
+            "preview_url": "http://127.0.0.1:5123",
+            "test_video_url": "http://127.0.0.1:5124/video.webm",
+            "proof_kind": "browser_video",
+            "proof_status": "passed",
+        },
+    )
+    tracker = MemoryTracker(
+        [
+            WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running"),
+            WorkItem(id="2", identifier="CF-2", title="Planner", description=None, state="Done"),
+            WorkItem(id="3", identifier="CF-3", title="Reviewer", description=None, state="Done"),
+        ]
+    )
+    daemon = FleetDaemon(config, fake_runner=True)
+    daemon.store = store
+    daemon.tracker = tracker
+
+    completed = daemon.reconcile_full_auto_completed_parents()
+
+    assert completed == 1
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Needs Human Input"
+    assert "Latest proof from `CF-3` (test_reviewer):" in tracker.comments["1"][0]
+    assert "transcript_only" not in tracker.comments["1"][0]
+
+
+def test_daemon_full_auto_parent_waits_for_active_child(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    init_git_repo(repo)
+    config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
+    store = RunStore(tmp_path / "runs.sqlite3")
+    store.upsert_task_metadata(item_id="1", source="human-requested", depth=0, settings={"workflow_mode": "full_auto"})
+    store.upsert_task_metadata(item_id="2", source="agent-followup", depth=1, parent_item_id="1", role="implementer")
+    tracker = MemoryTracker(
+        [
+            WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running"),
+            WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Running"),
+        ]
+    )
+    daemon = FleetDaemon(config, fake_runner=True)
+    daemon.store = store
+    daemon.tracker = tracker
+
+    completed = daemon.reconcile_full_auto_completed_parents()
 
     assert completed == 0
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Planning"
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Running"
     assert tracker.comments.get("1") is None
-    assert store.list_events("parent-run") == []
+
+
+def test_daemon_tick_repairs_full_auto_parent_without_ready_items(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    init_git_repo(repo)
+    config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
+    store = RunStore(tmp_path / "runs.sqlite3")
+    store.upsert_task_metadata(item_id="1", source="human-requested", depth=0, settings={"workflow_mode": "full_auto"})
+    store.upsert_task_metadata(item_id="2", source="agent-followup", depth=1, parent_item_id="1", role="test_reviewer")
+    store.upsert_run(
+        run_id="review-run",
+        item_id="2",
+        identifier="CF-2",
+        status="done",
+        agent_role="test_reviewer",
+        settings={
+            "preview_url": "http://127.0.0.1:4123",
+            "test_video_url": "http://127.0.0.1:48111/proof.webm",
+            "proof_kind": "browser_video",
+            "proof_status": "passed",
+        },
+    )
+    tracker = MemoryTracker(
+        [
+            WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running"),
+            WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Done"),
+        ],
+        active_states=["Ready"],
+    )
+    daemon = FleetDaemon(config, fake_runner=True, recover_interrupted_claims=False)
+    daemon.store = store
+    daemon.tracker = tracker
+
+    result = daemon.tick()
+
+    assert result.message == "No candidate work items found."
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Needs Human Input"
+    assert "Latest proof from `CF-2` (test_reviewer):" in tracker.comments["1"][0]
 
 
 def test_daemon_keeps_planning_parent_blocked_when_child_needs_attention(tmp_path: Path) -> None:
@@ -223,7 +384,7 @@ def test_daemon_keeps_planning_parent_blocked_when_child_needs_attention(tmp_pat
     )
     tracker = MemoryTracker(
         [
-            WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Planning"),
+            WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running"),
             WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Rework"),
         ]
     )
@@ -236,7 +397,7 @@ def test_daemon_keeps_planning_parent_blocked_when_child_needs_attention(tmp_pat
 
     assert completed == 0
     assert second == 0
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Planning"
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Running"
     assert len(tracker.comments["1"]) == 1
     assert "`CF-2` is `Rework`" in tracker.comments["1"][0]
     assert [event.kind for event in store.list_events("parent-run")] == ["parent_blocked"]
@@ -257,8 +418,8 @@ def test_daemon_deduplicates_parent_blocked_comment_without_parent_run_id(tmp_pa
     )
     tracker = MemoryTracker(
         [
-            WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Planning"),
-            WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Needs Input"),
+            WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running"),
+            WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Needs Human Input"),
         ]
     )
     daemon = FleetDaemon(config, fake_runner=True)
@@ -269,7 +430,8 @@ def test_daemon_deduplicates_parent_blocked_comment_without_parent_run_id(tmp_pa
     daemon.reconcile_completed_parents()
 
     assert len(tracker.comments["1"]) == 1
-    assert "`CF-2` is `Needs Input`" in tracker.comments["1"][0]
+    assert "child work needs attention" in tracker.comments["1"][0]
+    assert "`CF-2` is `Needs Human Input`" in tracker.comments["1"][0]
     assert [event.kind for event in store.list_events("parent:1")] == ["parent_blocked"]
 
 
@@ -297,7 +459,7 @@ def test_daemon_leaves_planning_parent_waiting_when_a_child_is_active(tmp_path: 
     )
     tracker = MemoryTracker(
         [
-            WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Planning"),
+            WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running"),
             WorkItem(id="2", identifier="CF-2", title="Child one", description=None, state="Done"),
             WorkItem(id="3", identifier="CF-3", title="Child two", description=None, state="Running"),
         ]
@@ -309,7 +471,7 @@ def test_daemon_leaves_planning_parent_waiting_when_a_child_is_active(tmp_path: 
     completed = daemon.reconcile_completed_parents()
 
     assert completed == 0
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Planning"
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Running"
     assert "1" not in tracker.comments
 
 

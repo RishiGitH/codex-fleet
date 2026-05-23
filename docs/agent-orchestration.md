@@ -57,16 +57,16 @@ Invalid planner output creates a blocker and moves the task to Rework or `Needs 
 Plane users and Plane UI can create tasks, edit tasks, move tasks to Ready, and request a run. codex-fleet owns deterministic run state:
 
 ```text
-Ready -> Running -> isolated worktree -> Codex runner -> evidence collection
+Ready -> Running -> root-owned worktree -> Codex runner -> evidence collection
 ```
 
-Successful child work moves to Done. Failed work moves to Rework. Local setup/auth/config failures move to Blocked. User questions move the root task to `Needs Human Input`.
+Successful root work moves to `Needs Human Input` for proof review. Child agent work normally moves to Done. Legacy `Needs Input` and `Human Review` states are normalized to `Needs Human Input` for older boards. Failed work moves to Rework. Local setup/auth/config failures move to Blocked. User questions move the root task to `Needs Human Input`.
 
-Planning parents are reconciled before dispatch:
+Running parents are reconciled before dispatch:
 
 - all required children passed: parent moves to `Needs Human Input`
 - any required child failed/cancelled/needs input: parent stays reviewable with a clear blocker comment
-- children still active: parent stays Planning
+- children still active: parent stays Running
 
 Max depth and max parallel agents are enforced by daemon code, not only prompt text.
 

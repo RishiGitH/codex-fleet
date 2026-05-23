@@ -8,7 +8,11 @@ from typing import Any
 
 from codex_fleet.config import FleetConfig
 from codex_fleet.models import WorkItem
-from codex_fleet.project_registry import DEFAULT_CODEX_SETTINGS, normalize_codex_settings
+from codex_fleet.project_registry import (
+    DEFAULT_CODEX_SETTINGS,
+    WORKFLOW_MODES,
+    normalize_codex_settings,
+)
 from codex_fleet.store import RunStore
 
 
@@ -42,21 +46,36 @@ def merged_work_item_settings(
     store: RunStore | None = None,
 ) -> dict[str, Any]:
     metadata_settings: dict[str, Any] = {}
+    metadata_depth = 0
     if store is not None:
         metadata = store.get_task_metadata(item.id)
         if metadata is not None:
             metadata_settings = metadata.settings
+            metadata_depth = metadata.depth
+    work_item_settings = codex_settings_from_work_item(item)
     settings = normalize_codex_settings(
         {
             **(base_settings or {}),
             **metadata_settings,
-            **codex_settings_from_work_item(item),
+            **work_item_settings,
         }
     )
+    project_workflow_mode = (base_settings or {}).get("workflow_mode")
+    if (
+        "workflow_mode" not in work_item_settings
+        and isinstance(project_workflow_mode, str)
+        and project_workflow_mode in WORKFLOW_MODES
+    ):
+        if metadata_depth > 0:
+            settings["workflow_mode"] = "execute_only"
+            settings["parent_workflow_mode"] = project_workflow_mode
+        else:
+            settings["workflow_mode"] = project_workflow_mode
+            settings.pop("parent_workflow_mode", None)
     role = resolve_agent_role(item, store)
     role_settings = _role_profile_settings(settings, role)
     settings_source = "role_override" if role_settings else "project_default"
-    if codex_settings_from_work_item(item):
+    if work_item_settings:
         settings_source = "task_override"
     return normalize_codex_settings({**settings, **role_settings, "agent_role": role, "settings_source": settings_source})
 

@@ -103,6 +103,17 @@ const readBootstrapParams = (): BootstrapParams => {
   };
 };
 
+const planeBoardPath = (project: CodexFleetProject | undefined): string | null => {
+  if (!project?.can_run || !project.plane_workspace_slug || !project.plane_project_id) return null;
+  return `/${project.plane_workspace_slug}/projects/${project.plane_project_id}/issues/`;
+};
+
+const withBootstrapHash = (path: string, params: BootstrapParams): string => {
+  const hash = new URLSearchParams({ apiUrl: params.apiUrl.trim() || "http://127.0.0.1:18790" });
+  if (params.token.trim()) hash.set("token", params.token.trim());
+  return `${path}#${hash.toString()}`;
+};
+
 export default function CodexFleetDashboard() {
   const [apiUrl, setApiUrl] = useState(() => readBootstrapParams().apiUrl || "http://127.0.0.1:18790");
   const [token, setToken] = useState(() => readBootstrapParams().token);
@@ -219,6 +230,11 @@ export default function CodexFleetDashboard() {
         window.localStorage.setItem("codexFleetProjectId", String(projectId));
       }
       const activeProject = projectResult.projects.find((project) => project.id === projectId);
+      const boardPath = planeBoardPath(activeProject);
+      if (boardPath && typeof window !== "undefined") {
+        window.location.replace(withBootstrapHash(boardPath, { apiUrl: activeApiUrl, token: activeToken }));
+        return;
+      }
       if (!activeProject?.can_run) {
         setProjects(projectResult.projects);
         setItems([]);

@@ -227,8 +227,8 @@ class FakePlaneApi:
             {"id": "ready-id", "name": "Ready"},
             {"id": "running-id", "name": "Running"},
             {"id": "planning-id", "name": "Planning"},
-            {"id": "needs-input-id", "name": "Needs Input"},
-            {"id": "human-review-id", "name": "Human Review"},
+            {"id": "needs-input-id", "name": "Needs Human Input"},
+            {"id": "human-review-id", "name": "Needs Human Input"},
             {"id": "rework-id", "name": "Rework"},
             {"id": "blocked-id", "name": "Blocked"},
         ]
@@ -309,8 +309,8 @@ def test_plane_tracker_orchestrator_success_posts_status_and_human_review(tmp_pa
     ).run_once()
 
     assert result.dispatched is True
-    assert api.transitions == ["Running", "Human Review"]
-    assert api.items[0]["state_detail"] == {"name": "Human Review"}
+    assert api.transitions == ["Running", "Needs Human Input"]
+    assert api.items[0]["state_detail"] == {"name": "Needs Human Input"}
     comments = "\n".join(comment for _, comment in api.comments)
     assert "codex-fleet started run" in comments
     assert "codex-fleet completed run" in comments
@@ -336,8 +336,8 @@ def test_plane_tracker_orchestrator_failure_posts_status_and_rework(tmp_path) ->
     ).run_once()
 
     assert result.dispatched is True
-    assert api.transitions == ["Running", "Needs Input"]
-    assert api.items[0]["state_detail"] == {"name": "Needs Input"}
+    assert api.transitions == ["Running", "Needs Human Input"]
+    assert api.items[0]["state_detail"] == {"name": "Needs Human Input"}
     assert "requires rework" in "\n".join(comment for _, comment in api.comments)
 
 

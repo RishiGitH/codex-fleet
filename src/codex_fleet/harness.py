@@ -353,9 +353,9 @@ def _workflow_md() -> str:
 
 Default work item flow:
 
-Backlog -> Ready -> Planning -> Running -> Needs Input -> Human Review -> Done
+Backlog -> Ready -> Running -> Needs Human Input -> Merge -> Done
 
-Human-action blockers go to Needs Input with a clear question or retry step.
+Human-action blockers go to Needs Human Input with a clear question or retry step.
 
 Task source labels:
 

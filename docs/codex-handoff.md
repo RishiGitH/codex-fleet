@@ -12,7 +12,7 @@ Plane is the local board. codex-fleet is the dispatcher. Codex is the worker. Gi
 
 The repo has a Python CLI, repo doctor, harness generator, memory tracker, Plane REST adapter, Plane state bootstrap, worktree manager, fake runner, Codex CLI runner as the default real runner, preserved Codex App Server runner boundary, SQLite run store, daemon loop, manual draft PR helper, Codex config, subagents, skills, token/context helpers, and local docs.
 
-Testing is local-only. There is no GitHub Actions CI.
+Testing runs locally and in GitHub Actions for public PRs.
 
 ## Important files
 

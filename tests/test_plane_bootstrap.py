@@ -107,7 +107,7 @@ def test_ensure_plane_labels_creates_task_source_labels() -> None:
         "agent-security-reviewer",
         "agent-token-reviewer",
         "agent-delivery-manager",
-        "needs-input",
+            "needs-human-input",
     } <= set(created)
     assert ("agent-proposed", "#F59E0B") in client.created_labels
 

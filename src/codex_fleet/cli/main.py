@@ -11,6 +11,7 @@ from rich.table import Table
 
 from codex_fleet.budget import scan_budget
 from codex_fleet.capture import capture_command
+from codex_fleet.cleanup import apply_cleanup, plan_cleanup
 from codex_fleet.codex.protocol import ProtocolError, validate_app_server_turn_start_shape
 from codex_fleet.config import FleetConfig, load_config, write_default_config
 from codex_fleet.context_pack import write_context_pack
@@ -67,6 +68,7 @@ from codex_fleet.plane_preview import (
     default_plane_build_dir,
     prepare_plane_preview_build,
 )
+from codex_fleet.plane_state_migration import migrate_registered_plane_states
 from codex_fleet.plane_views import PlaneViewBootstrapError, ensure_local_plane_project_views
 from codex_fleet.pr_flow import PrRequest, create_draft_pr
 from codex_fleet.project_reconcile import ProjectReconciliation, reconcile_registered_projects
@@ -78,6 +80,7 @@ from codex_fleet.project_registry import (
 from codex_fleet.runner import FakeRunner
 from codex_fleet.store import RunStore
 from codex_fleet.tracker import MemoryTracker
+from codex_fleet.workspace_cleanup import apply_workspace_cleanup, plan_workspace_cleanup
 
 console = Console()
 
@@ -169,6 +172,96 @@ def status(repo: Path) -> None:
     console.print(f"Workspace root: {config.workspace.root}")
     console.print(f"Readiness: {report.score}/100")
     console.print(f"Run store: {default_store_path(config.repo)}")
+
+
+@main.command("cleanup")
+@click.option("--repo", type=click.Path(path_type=Path), default=Path.cwd())
+@click.option("--base", "base_branch", default="main", help="Base branch used to decide whether codex-fleet branches are merged.")
+@click.option("--apply", "apply_changes", is_flag=True, help="Delete safe merged local branches and prune stale worktrees.")
+def cleanup(repo: Path, base_branch: str, apply_changes: bool) -> None:
+    """Preview or remove stale codex-fleet branches and worktrees."""
+    config = load_config(repo)
+    plan = apply_cleanup(config.repo, base_branch=base_branch) if apply_changes else plan_cleanup(config.repo, base_branch=base_branch)
+    table = Table(title="codex-fleet cleanup")
+    table.add_column("branch")
+    table.add_column("commit")
+    table.add_column("safe")
+    table.add_column("reason")
+    for candidate in plan.candidates:
+        table.add_row(candidate.branch, candidate.commit, "yes" if candidate.safe_to_delete else "no", candidate.reason)
+    console.print(table)
+    if apply_changes:
+        console.print("Applied safe cleanup and pruned stale git worktree registrations.")
+    else:
+        console.print("Dry run only. Re-run with --apply to delete safe local branches.")
+
+
+@main.command("cleanup-workspaces")
+@click.option("--repo", type=click.Path(path_type=Path), default=Path.cwd())
+@click.option("--apply", "apply_changes", is_flag=True, help="Merge safe child branches into root workspaces and remove child worktrees.")
+def cleanup_workspaces(repo: Path, apply_changes: bool) -> None:
+    """Preview or repair legacy per-child worktrees."""
+    config = load_config(repo)
+    plan = apply_workspace_cleanup(config) if apply_changes else plan_workspace_cleanup(config)
+    table = Table(title="codex-fleet workspace cleanup")
+    table.add_column("root")
+    table.add_column("item")
+    table.add_column("branch")
+    table.add_column("action")
+    table.add_column("applied")
+    table.add_column("detail")
+    for action in plan.actions:
+        table.add_row(
+            action.root_item_id,
+            action.item_id,
+            action.branch,
+            action.action,
+            "yes" if action.applied else "no",
+            action.detail,
+        )
+    console.print(table)
+    if apply_changes:
+        console.print("Applied safe workspace cleanup. Conflicting or unsafe branches were preserved.")
+    else:
+        console.print("Dry run only. Re-run with --apply to repair safe child worktrees.")
+
+
+@main.command("migrate-plane-states")
+@click.option("--repo", type=click.Path(path_type=Path), default=Path.cwd())
+@click.option("--apply", "apply_changes", is_flag=True, help="Create canonical states and move legacy review items.")
+def migrate_plane_states(repo: Path, apply_changes: bool) -> None:
+    """Preview or apply the Needs Human Input / Merge Plane state migration."""
+    config = load_config(repo)
+    result = migrate_registered_plane_states(
+        config,
+        ProjectRegistry(default_project_registry_path(config.repo)),
+        apply=apply_changes,
+    )
+    table = Table(title="codex-fleet Plane state migration")
+    table.add_column("project")
+    table.add_column("id")
+    table.add_column("created states")
+    table.add_column("legacy states")
+    table.add_column("moves")
+    table.add_column("status")
+    for project in result.projects:
+        status = project.error or ("applied" if apply_changes else "dry-run")
+        table.add_row(
+            project.project_name,
+            project.project_id,
+            ", ".join(project.created_states) or "-",
+            ", ".join(project.legacy_states) or "-",
+            str(len(project.moves)),
+            status,
+        )
+    console.print(table)
+    for project in result.projects:
+        for move in project.moves:
+            console.print(f"- {project.project_name}: {move.identifier} {move.from_state} -> {move.to_state}")
+    if apply_changes:
+        console.print("Applied safe state migration. Empty legacy state archiving is reported-only because the Plane API key surface does not expose state archive/delete.")
+    else:
+        console.print("Dry run only. Re-run with --apply to move legacy review items.")
 
 
 @main.group("project")
@@ -853,6 +946,13 @@ def up(repo: Path, fake: bool, fake_fail: bool, once: bool, sleep_seconds: float
             allow_bootstrap=False,
         )
         _print_project_reconciliation_summary(reconciled)
+        migration = migrate_registered_plane_states(
+            config,
+            ProjectRegistry(default_project_registry_path(config.repo)),
+            apply=True,
+        )
+        if migration.projects:
+            console.print(f"Plane state migration checked {len(migration.projects)} project(s); moved {migration.moved_count} legacy item(s).")
     report = scan_repo(config.repo, codex_command=config.codex.command)
     console.print(render_report(report))
     console.print(f"Tracker: {config.tracker.kind}")

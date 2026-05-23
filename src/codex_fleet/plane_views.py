@@ -7,17 +7,17 @@ from urllib.parse import urlparse
 
 from codex_fleet.config import FleetConfig
 from codex_fleet.plane_manager import inspect_plane_runtime
+from codex_fleet.state_policy import CANONICAL_HUMAN_INPUT_STATE, canonical_board_states
 
 REQUIRED_PROJECT_VIEWS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "codex-fleet Cockpit",
-        ("Backlog", "Ready", "Planning", "Running", "Needs Input", "Human Review", "Done"),
+        canonical_board_states(),
     ),
     ("codex-fleet Ready", ("Ready",)),
     ("codex-fleet Running", ("Running",)),
-    ("codex-fleet Planning", ("Planning",)),
-    ("codex-fleet Needs Input", ("Needs Input",)),
-    ("codex-fleet Human Review", ("Human Review",)),
+    ("codex-fleet Needs Human Input", (CANONICAL_HUMAN_INPUT_STATE,)),
+    ("codex-fleet Merge", ("Merge",)),
     ("codex-fleet Done", ("Done",)),
     ("codex-fleet Agent proposals", ("Backlog",)),
 )
@@ -125,12 +125,11 @@ project = Project.objects.get(id=project_id, workspace=workspace)
 token = APIToken.objects.select_related("user").get(token=api_key, is_active=True)
 owner = token.user
 required = (
-    ("codex-fleet Cockpit", ("Backlog", "Ready", "Planning", "Running", "Needs Input", "Human Review", "Done"), ()),
+    ("codex-fleet Cockpit", ("Backlog", "Ready", "Running", "Needs Human Input", "Merge", "Done"), ()),
     ("codex-fleet Ready", ("Ready",), ()),
     ("codex-fleet Running", ("Running",), ()),
-    ("codex-fleet Planning", ("Planning",), ()),
-    ("codex-fleet Needs Input", ("Needs Input",), ()),
-    ("codex-fleet Human Review", ("Human Review",), ()),
+    ("codex-fleet Needs Human Input", ("Needs Human Input",), ()),
+    ("codex-fleet Merge", ("Merge",), ()),
     ("codex-fleet Done", ("Done",), ()),
     ("codex-fleet Agent proposals", ("Backlog",), ("agent-proposed",)),
 )

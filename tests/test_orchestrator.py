@@ -19,7 +19,7 @@ def init_git_repo(path: Path) -> None:
     subprocess.run(["git", "commit", "-m", "init"], cwd=path, check=True, capture_output=True)
 
 
-def test_orchestrator_moves_successful_item_to_human_review(tmp_path: Path) -> None:
+def test_orchestrator_moves_successful_item_to_needs_input_for_review(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     init_git_repo(repo)
@@ -32,8 +32,8 @@ def test_orchestrator_moves_successful_item_to_human_review(tmp_path: Path) -> N
 
     assert result.dispatched is True
     assert result.run is not None
-    assert result.run.status == RunStatus.HUMAN_REVIEW
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Human Review"
+    assert result.run.status == RunStatus.NEEDS_HUMAN_INPUT
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Needs Human Input"
     assert tracker.comments["1"]
 
 
@@ -52,7 +52,7 @@ def test_orchestrator_persists_run_state(tmp_path: Path) -> None:
     assert result.run is not None
     stored = store.get_run(result.run.id)
     assert stored is not None
-    assert stored.status == "human_review"
+    assert stored.status == "needs_human_input"
     assert stored.worktree_path is not None
 
 
@@ -81,7 +81,7 @@ def test_orchestrator_records_events_and_artifacts(tmp_path: Path) -> None:
         "completed",
         "state_update_confirmed",
     ]
-    assert events[-2].payload["state"] == "Human Review"
+    assert events[-2].payload["state"] == "Needs Human Input"
     assert artifacts
     assert artifacts[0].path.endswith(".codex-fleet-fake-run.txt")
 
@@ -144,7 +144,46 @@ def test_orchestrator_auto_runs_agent_follow_up_tasks_in_full_auto_mode(tmp_path
     assert len(created) == 1
     assert created[0].state == "Ready"
     assert "agent-followup" in created[0].labels
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Planning"
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Running"
+
+
+def test_full_auto_child_reuses_root_workspace(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    init_git_repo(repo)
+
+    parent = WorkItem(id="1", identifier="CF-1", title="Root", description=None, state="Running")
+    child = WorkItem(id="2", identifier="CF-2", title="Implement", description=None, state="Ready")
+    tracker = MemoryTracker([parent, child], active_states=["Ready"])
+    config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
+    store = RunStore(tmp_path / "runs.sqlite3")
+    store.upsert_task_metadata(item_id="1", source="human-requested", depth=0, settings={"workflow_mode": "full_auto"})
+    store.upsert_task_metadata(
+        item_id="2",
+        source="agent-followup",
+        depth=1,
+        parent_item_id="1",
+        parent_identifier="CF-1",
+        root_item_id="1",
+        role="implementer",
+        approval_mode="full_auto",
+        settings={"workflow_mode": "execute_only", "parent_workflow_mode": "full_auto"},
+    )
+
+    result = Orchestrator(
+        config=config,
+        tracker=tracker,
+        runner=FakeRunner(),
+        store=store,
+        workflow_mode="full_auto",
+    ).run_once()
+
+    assert result.run is not None
+    assert result.run.branch_name == "codex-fleet/CF-1"
+    assert result.run.worktree_path == tmp_path / "workspaces" / "repo" / "CF-1"
+    assert not (tmp_path / "workspaces" / "repo" / "CF-2").exists()
+    assert store.get_workspace_lifecycle("1") is not None
+    assert store.get_workspace_lifecycle("2") is None
 
 
 def test_orchestrator_can_create_follow_up_tasks_for_review(tmp_path: Path) -> None:
@@ -226,7 +265,7 @@ def test_execute_only_creates_one_implementer_child_task(tmp_path: Path) -> None
     metadata = store.get_task_metadata(created[0].id)
     assert metadata is not None
     assert metadata.role == "implementer"
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Planning"
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Running"
 
 
 def test_plan_execute_creates_planner_child_before_implementation(tmp_path: Path) -> None:
@@ -252,14 +291,14 @@ def test_plan_execute_creates_planner_child_before_implementation(tmp_path: Path
     assert metadata.parent_item_id == "1"
     assert metadata.settings["workflow_mode"] == "execute_only"
     assert metadata.settings["parent_workflow_mode"] == "plan_execute"
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Planning"
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Running"
 
 
 def test_planner_output_creates_sibling_child_tasks_under_parent(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     init_git_repo(repo)
-    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Planning")
+    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running")
     planner = WorkItem(id="2", identifier="CF-2", title="Plan CF-1", description=None, state="Ready", labels=("agent-planner",))
     tracker = MemoryTracker([parent, planner], active_states=["Ready"])
     config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
@@ -285,15 +324,15 @@ def test_planner_output_creates_sibling_child_tasks_under_parent(tmp_path: Path)
     assert child_metadata is not None
     assert child_metadata.parent_item_id == "1"
     assert child_metadata.role == "implementer"
-    assert tracker.fetch_items_by_ids(["2"])[0].state == "Human Review"
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Planning"
+    assert tracker.fetch_items_by_ids(["2"])[0].state == "Done"
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Running"
 
 
 def test_planner_title_dependencies_are_resolved_to_child_ids(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     init_git_repo(repo)
-    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Planning")
+    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running")
     planner = WorkItem(id="2", identifier="CF-2", title="Plan CF-1", description=None, state="Ready", labels=("agent-planner",))
     tracker = MemoryTracker([parent, planner], active_states=["Ready"])
     config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
@@ -310,7 +349,7 @@ def test_planner_title_dependencies_are_resolved_to_child_ids(tmp_path: Path) ->
         settings={"workflow_mode": "execute_only", "parent_workflow_mode": "full_auto", "agent_role": "planner"},
     )
 
-    result = Orchestrator(config=config, tracker=tracker, runner=DependentPlanningRunner(), store=store).run_once()
+    result = Orchestrator(config=config, tracker=tracker, runner=DependentRunningRunner(), store=store).run_once()
 
     assert result.run is not None
     first = [item for item in tracker.fetch_all_items() if item.title == "Scout files"][0]
@@ -324,7 +363,7 @@ def test_planner_id_dependencies_are_resolved_to_child_ids(tmp_path: Path) -> No
     repo = tmp_path / "repo"
     repo.mkdir()
     init_git_repo(repo)
-    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Planning")
+    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running")
     planner = WorkItem(id="2", identifier="CF-2", title="Plan CF-1", description=None, state="Ready", labels=("agent-planner",))
     tracker = MemoryTracker([parent, planner], active_states=["Ready"])
     config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
@@ -355,8 +394,8 @@ def test_full_auto_parent_completes_after_children_pass_and_creates_delivery_tas
     repo = tmp_path / "repo"
     repo.mkdir()
     init_git_repo(repo)
-    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Planning")
-    child = WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Human Review")
+    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running")
+    child = WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Needs Human Input")
     tracker = MemoryTracker([parent, child], active_states=["Ready"])
     config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
     store = RunStore(tmp_path / "runs.sqlite3")
@@ -380,22 +419,43 @@ def test_full_auto_parent_completes_after_children_pass_and_creates_delivery_tas
     result = Orchestrator(config=config, tracker=tracker, runner=FakeRunner(), store=store).run_once()
 
     assert result.message == "Full auto parent completed."
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Done"
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Needs Human Input"
+    assert "Latest proof from `CF-2` (implementer):" in tracker.comments["1"][-1]
+    assert "Proof kind: cli_logs" in tracker.comments["1"][-1]
+    assert "Proof status: cli_passed" in tracker.comments["1"][-1]
     delivery = [item for item in tracker.fetch_all_items() if item.title.startswith("Publish or merge result")]
-    assert len(delivery) == 1
-    delivery_metadata = store.get_task_metadata(delivery[0].id)
-    assert delivery_metadata.role == "delivery_manager"
-    assert delivery_metadata.settings["proof_kind"] == "cli_logs"
-    assert delivery_metadata.settings["proof_status"] == "cli_passed"
-    assert "Proof logs:" in (delivery[0].description or "")
+    assert delivery == []
+    assert [event.kind for event in store.list_events("parent:1")] == ["full_auto_parent_completed"]
+
+
+def test_full_auto_parent_completion_comment_is_deduplicated(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    init_git_repo(repo)
+    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running")
+    child = WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Done")
+    tracker = MemoryTracker([parent, child], active_states=["Ready"])
+    config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
+    store = RunStore(tmp_path / "runs.sqlite3")
+    store.upsert_task_metadata(item_id="1", source="human-requested", depth=0, settings={"workflow_mode": "full_auto"})
+    store.upsert_task_metadata(item_id="2", source="agent-followup", depth=1, parent_item_id="1", role="implementer")
+
+    orchestrator = Orchestrator(config=config, tracker=tracker, runner=FakeRunner(), store=store)
+    first = orchestrator.run_once()
+    second = orchestrator.run_once()
+
+    assert first.message == "Full auto parent completed."
+    assert second.message == "No candidate work items found."
+    assert len(tracker.comments["1"]) == 1
+    assert [event.kind for event in store.list_events("parent:1")] == ["full_auto_parent_completed"]
 
 
 def test_full_auto_parent_accepts_child_human_review_without_manual_review(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     init_git_repo(repo)
-    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Planning")
-    child = WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Human Review")
+    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running")
+    child = WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Needs Human Input")
     tracker = MemoryTracker([parent, child], active_states=["Ready"])
     config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
     store = RunStore(tmp_path / "runs.sqlite3")
@@ -413,7 +473,7 @@ def test_full_auto_parent_accepts_child_human_review_without_manual_review(tmp_p
         run_id="run-child",
         item_id="2",
         identifier="CF-2",
-        status="human_review",
+        status="needs_human_input",
         branch_name="codex-fleet/CF-2",
         worktree_path=str(tmp_path / "workspaces" / "CF-2"),
         agent_role="implementer",
@@ -430,12 +490,51 @@ def test_full_auto_parent_accepts_child_human_review_without_manual_review(tmp_p
     assert "accepted this agent task automatically" in tracker.comments["2"][-1]
 
 
+def test_full_auto_parent_accepts_child_with_running_card_and_review_run_status(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    init_git_repo(repo)
+    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running")
+    child = WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Running")
+    tracker = MemoryTracker([parent, child], active_states=["Ready"])
+    config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
+    store = RunStore(tmp_path / "runs.sqlite3")
+    store.upsert_task_metadata(item_id="1", source="human-requested", depth=0, settings={"workflow_mode": "full_auto"})
+    store.upsert_task_metadata(
+        item_id="2",
+        source="agent-followup",
+        depth=1,
+        parent_item_id="1",
+        parent_identifier="CF-1",
+        role="implementer",
+        settings={"workflow_mode": "execute_only", "parent_workflow_mode": "full_auto", "agent_role": "implementer"},
+    )
+    store.upsert_run(
+        run_id="run-child",
+        item_id="2",
+        identifier="CF-2",
+        status="needs_human_input",
+        branch_name="codex-fleet/CF-2",
+        worktree_path=str(tmp_path / "workspaces" / "CF-2"),
+        agent_role="implementer",
+        model="gpt-5.5",
+        reasoning_effort="low",
+        settings={"parent_workflow_mode": "full_auto"},
+    )
+
+    result = Orchestrator(config=config, tracker=tracker, runner=FakeRunner(), store=store).run_once()
+
+    assert result.message == "Full auto parent completed."
+    assert tracker.fetch_items_by_ids(["2"])[0].state == "Done"
+    assert store.get_run("run-child").status == "done"
+
+
 def test_full_auto_parent_completes_even_if_parent_column_drifted(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     init_git_repo(repo)
-    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Human Review")
-    child = WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Human Review")
+    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Needs Human Input")
+    child = WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Needs Human Input")
     tracker = MemoryTracker([parent, child], active_states=["Ready"])
     config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
     store = RunStore(tmp_path / "runs.sqlite3")
@@ -444,16 +543,16 @@ def test_full_auto_parent_completes_even_if_parent_column_drifted(tmp_path: Path
 
     result = Orchestrator(config=config, tracker=tracker, runner=FakeRunner(), store=store).run_once()
 
-    assert result.message == "Full auto parent completed."
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Done"
+    assert result.message == "No candidate work items found."
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Needs Human Input"
 
 
 def test_full_auto_parent_waiting_on_child_comment_is_deduplicated(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     init_git_repo(repo)
-    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Planning")
-    child = WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Needs Input")
+    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running")
+    child = WorkItem(id="2", identifier="CF-2", title="Child", description=None, state="Needs Human Input")
     sibling = WorkItem(id="3", identifier="CF-3", title="Sibling", description=None, state="Ready")
     tracker = MemoryTracker([parent, child, sibling], active_states=["Ready"])
     config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
@@ -466,20 +565,23 @@ def test_full_auto_parent_waiting_on_child_comment_is_deduplicated(tmp_path: Pat
     first = orchestrator.run_once()
     second = orchestrator.run_once()
 
-    assert first.message == "Run completed and moved to Human Review."
+    assert first.message == "Run completed and moved to Needs Human Input."
     assert first.run is not None
     assert first.run.item.identifier == "CF-3"
-    assert second.message == "No candidate work items found."
+    assert second.message == "Full auto parent completed."
     assert len(tracker.comments["1"]) == 1
-    assert "waiting on child `CF-2`" in tracker.comments["1"][0]
-    assert [event.kind for event in store.list_events("parent:1")] == ["parent_blocked"]
+    assert "Review proof, then move this task to Merge" in tracker.comments["1"][0]
+    assert [event.kind for event in store.list_events("parent:1")] == [
+        "full_auto_child_accepted",
+        "full_auto_parent_completed",
+    ]
 
 
 def test_full_auto_child_success_moves_child_to_done(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     init_git_repo(repo)
-    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Planning")
+    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running")
     child = WorkItem(id="2", identifier="CF-2", title="Implement", description=None, state="Ready", labels=("agent-implementer",))
     tracker = MemoryTracker([parent, child], active_states=["Ready"])
     config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
@@ -502,11 +604,51 @@ def test_full_auto_child_success_moves_child_to_done(tmp_path: Path) -> None:
     assert tracker.fetch_items_by_ids(["2"])[0].state == "Done"
 
 
+def test_current_full_auto_overrides_stale_child_parent_workflow_mode(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    init_git_repo(repo)
+    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running")
+    child = WorkItem(id="2", identifier="CF-2", title="Implement", description=None, state="Ready", labels=("agent-implementer",))
+    tracker = MemoryTracker([parent, child], active_states=["Ready"])
+    config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
+    store = RunStore(tmp_path / "runs.sqlite3")
+    store.upsert_task_metadata(item_id="1", source="human-requested", depth=0, settings={"workflow_mode": "plan_execute"})
+    store.upsert_task_metadata(
+        item_id="2",
+        source="agent-followup",
+        depth=1,
+        parent_item_id="1",
+        parent_identifier="CF-1",
+        role="implementer",
+        settings={"workflow_mode": "execute_only", "parent_workflow_mode": "plan_execute", "agent_role": "implementer"},
+    )
+
+    result = Orchestrator(
+        config=config,
+        tracker=tracker,
+        runner=FakeRunner(),
+        store=store,
+        workflow_mode="full_auto",
+        agent_task_settings_resolver=lambda item: ("execute_only", 2),
+        agent_settings_resolver=lambda item: {
+            "workflow_mode": "execute_only",
+            "parent_workflow_mode": "full_auto",
+            "agent_role": "implementer",
+        },
+    ).run_once()
+
+    assert result.run is not None
+    assert result.run.status == RunStatus.DONE
+    assert result.run.settings["parent_workflow_mode"] == "full_auto"
+    assert tracker.fetch_items_by_ids(["2"])[0].state == "Done"
+
+
 def test_full_auto_planner_question_creates_fallback_tasks(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     init_git_repo(repo)
-    parent = WorkItem(id="1", identifier="CF-1", title="Landing page", description=None, state="Planning")
+    parent = WorkItem(id="1", identifier="CF-1", title="Landing page", description=None, state="Running")
     planner = WorkItem(id="2", identifier="CF-2", title="Plan CF-1", description=None, state="Ready", labels=("agent-planner",))
     tracker = MemoryTracker([parent, planner], active_states=["Ready"])
     config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
@@ -533,14 +675,14 @@ def test_full_auto_planner_question_creates_fallback_tasks(tmp_path: Path) -> No
         if item.id not in {"1", "2"} and store.get_task_metadata(item.id) is not None
     }
     assert {"implementer", "quality_reviewer", "test_reviewer"} <= created_roles
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Planning"
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Running"
 
 
 def test_full_auto_child_question_creates_bounded_repair_task(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     init_git_repo(repo)
-    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Planning")
+    parent = WorkItem(id="1", identifier="CF-1", title="Parent", description=None, state="Running")
     child = WorkItem(id="2", identifier="CF-2", title="Test app", description=None, state="Ready", labels=("agent-test-reviewer",))
     tracker = MemoryTracker([parent, child], active_states=["Ready"])
     config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
@@ -588,9 +730,9 @@ def test_orchestrator_records_failure_event(tmp_path: Path) -> None:
     assert result.run is not None
     events = store.list_events(result.run.id)
     failed = [event for event in events if event.kind == "failed"]
-    assert failed[-1].payload["state"] == "Needs Input"
+    assert failed[-1].payload["state"] == "Needs Human Input"
     assert failed[-1].payload["run_status"] == "rework"
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Needs Input"
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Needs Human Input"
 
 
 def test_orchestrator_skips_duplicate_claim(tmp_path: Path) -> None:
@@ -651,7 +793,7 @@ def test_orchestrator_holds_claim_when_final_state_update_is_not_observed(tmp_pa
 
     assert result.dispatched is True
     assert result.run is not None
-    assert result.run.status == RunStatus.HUMAN_REVIEW
+    assert result.run.status == RunStatus.NEEDS_HUMAN_INPUT
     assert second.dispatched is False
     events = store.list_events(result.run.id)
     assert events[-1].kind == "state_update_pending"
@@ -672,7 +814,7 @@ def test_orchestrator_moves_blocked_runner_to_needs_input(tmp_path: Path) -> Non
 
     assert result.dispatched is True
     assert result.run is not None
-    assert tracker.fetch_items_by_ids(["1"])[0].state == "Needs Input"
+    assert tracker.fetch_items_by_ids(["1"])[0].state == "Needs Human Input"
     assert "Which target should I use?" in tracker.comments["1"][-1]
     assert "resume automatically" in tracker.comments["1"][-1]
     assert "needs_input" in [event.kind for event in store.list_events(result.run.id)]
@@ -686,7 +828,7 @@ def test_daemon_resolves_needs_input_from_human_comment(tmp_path: Path) -> None:
     repo.mkdir()
     init_git_repo(repo)
 
-    item = WorkItem(id="1", identifier="CF-1", title="Smoke", description=None, state="Needs Input")
+    item = WorkItem(id="1", identifier="CF-1", title="Smoke", description=None, state="Needs Human Input")
     tracker = MemoryTracker([item], active_states=["Ready"])
     config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
     store = RunStore(tmp_path / "runs.sqlite3")
@@ -740,16 +882,29 @@ def test_dependent_agent_runs_from_committed_dependency_branch(tmp_path: Path) -
     repo.mkdir()
     init_git_repo(repo)
 
+    parent = WorkItem(id="root", identifier="CF-0", title="Root", description=None, state="Running")
     implementer = WorkItem(id="impl", identifier="CF-1", title="Implement page", description=None, state="Ready")
     reviewer = WorkItem(id="review", identifier="CF-2", title="Review page", description=None, state="Ready")
-    tracker = MemoryTracker([implementer, reviewer], active_states=["Ready"])
+    tracker = MemoryTracker([parent, implementer, reviewer], active_states=["Ready"])
     config = FleetConfig(repo=repo, workspace=WorkspaceConfig(root=tmp_path / "workspaces")).resolved()
     store = RunStore(tmp_path / "runs.sqlite3")
-    store.upsert_task_metadata(item_id="impl", source="agent-followup", depth=1, role="implementer")
+    store.upsert_task_metadata(item_id="root", source="human-requested", depth=0, settings={"workflow_mode": "full_auto"})
+    store.upsert_task_metadata(
+        item_id="impl",
+        source="agent-followup",
+        depth=1,
+        parent_item_id="root",
+        parent_identifier="CF-0",
+        root_item_id="root",
+        role="implementer",
+    )
     store.upsert_task_metadata(
         item_id="review",
         source="agent-followup",
         depth=1,
+        parent_item_id="root",
+        parent_identifier="CF-0",
+        root_item_id="root",
         role="quality_reviewer",
         depends_on=("impl",),
     )
@@ -759,11 +914,12 @@ def test_dependent_agent_runs_from_committed_dependency_branch(tmp_path: Path) -
 
     assert first.run is not None
     assert second.run is not None
-    assert tracker.fetch_items_by_ids(["review"])[0].state == "Human Review"
+    assert tracker.fetch_items_by_ids(["review"])[0].state == "Needs Human Input"
     assert second.run.worktree_path is not None
     assert (second.run.worktree_path / "index.html").read_text() == "<h1>Codex Fleet</h1>\n"
     workspace_events = [event for event in store.list_events(second.run.id) if event.kind == "workspace_prepared"]
-    assert workspace_events[-1].payload["base_branch"] == first.run.branch_name
+    assert workspace_events[-1].payload["workspace_owner_item_id"] == "root"
+    assert first.run.branch_name == second.run.branch_name == "codex-fleet/CF-0"
 
 
 class ProposingRunner(Runner):
@@ -775,7 +931,7 @@ class ProposingRunner(Runner):
         )
 
 
-class DependentPlanningRunner(Runner):
+class DependentRunningRunner(Runner):
     def run(self, item: WorkItem, workspace: Path) -> RunResult:
         return RunResult(
             success=True,

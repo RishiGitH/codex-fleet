@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 
 from codex_fleet.models import WorkItem, WorkItemComment
+from codex_fleet.state_policy import normalize_state_name
 from codex_fleet.tracker import Tracker, TrackerError
 
 
@@ -249,12 +250,7 @@ class PlaneClient:
 
 
 def _codex_fleet_visible_state(state: str) -> str:
-    legacy_map = {
-        "blocked": "Needs Input",
-        "rework": "Needs Input",
-        "in progress": "Running",
-    }
-    return legacy_map.get(state.strip().lower(), state)
+    return normalize_state_name(state)
 
 
 def normalize_plane_item(raw: dict[str, Any]) -> WorkItem:

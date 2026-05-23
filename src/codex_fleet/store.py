@@ -85,6 +85,20 @@ class StoredNeedsInput:
 
 
 @dataclass(frozen=True)
+class StoredWorkspace:
+    item_id: str
+    root_item_id: str | None
+    branch_name: str
+    worktree_path: str
+    lifecycle_status: str
+    target_branch: str | None
+    merged_at: int | None
+    cleaned_at: int | None
+    cleanup_error: str | None
+    updated_at: str
+
+
+@dataclass(frozen=True)
 class TaskMetadata:
     item_id: str
     source: str
@@ -248,6 +262,94 @@ class RunStore:
                 )
                 """
             )
+            db.execute(
+                """
+                create table if not exists workspaces (
+                    item_id text primary key,
+                    root_item_id text,
+                    branch_name text not null,
+                    worktree_path text not null,
+                    lifecycle_status text not null,
+                    target_branch text,
+                    merged_at integer,
+                    cleaned_at integer,
+                    cleanup_error text,
+                    updated_at text default current_timestamp
+                )
+                """
+            )
+            _ensure_column(db, "workspaces", "target_branch", "text")
+
+    def upsert_workspace_lifecycle(
+        self,
+        *,
+        item_id: str,
+        branch_name: str,
+        worktree_path: str,
+        lifecycle_status: str,
+        root_item_id: str | None = None,
+        target_branch: str | None = None,
+        merged_at: int | None = None,
+        cleaned_at: int | None = None,
+        cleanup_error: str | None = None,
+    ) -> None:
+        with self._connect() as db:
+            db.execute(
+                """
+                insert into workspaces (
+                    item_id, root_item_id, branch_name, worktree_path, lifecycle_status,
+                    target_branch, merged_at, cleaned_at, cleanup_error
+                )
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                on conflict(item_id) do update set
+                    root_item_id = coalesce(excluded.root_item_id, workspaces.root_item_id),
+                    branch_name = excluded.branch_name,
+                    worktree_path = excluded.worktree_path,
+                    lifecycle_status = excluded.lifecycle_status,
+                    target_branch = coalesce(excluded.target_branch, workspaces.target_branch),
+                    merged_at = coalesce(excluded.merged_at, workspaces.merged_at),
+                    cleaned_at = coalesce(excluded.cleaned_at, workspaces.cleaned_at),
+                    cleanup_error = excluded.cleanup_error,
+                    updated_at = current_timestamp
+                """,
+                (item_id, root_item_id, branch_name, worktree_path, lifecycle_status, target_branch, merged_at, cleaned_at, cleanup_error),
+            )
+
+    def get_workspace_lifecycle(self, item_id: str) -> StoredWorkspace | None:
+        with self._connect() as db:
+            row = db.execute(
+                """
+                select *
+                from workspaces
+                where item_id = ?
+                """,
+                (item_id,),
+            ).fetchone()
+        return _workspace_from_row(row) if row is not None else None
+
+    def list_workspace_lifecycle(self) -> list[StoredWorkspace]:
+        with self._connect() as db:
+            rows = db.execute(
+                """
+                select *
+                from workspaces
+                order by coalesce(root_item_id, item_id) asc, item_id asc
+                """
+            ).fetchall()
+        return [_workspace_from_row(row) for row in rows]
+
+    def list_workspace_lifecycle_for_root(self, root_item_id: str) -> list[StoredWorkspace]:
+        with self._connect() as db:
+            rows = db.execute(
+                """
+                select *
+                from workspaces
+                where item_id = ? or root_item_id = ?
+                order by case when item_id = ? then 0 else 1 end, item_id asc
+                """,
+                (root_item_id, root_item_id, root_item_id),
+            ).fetchall()
+        return [_workspace_from_row(row) for row in rows]
 
     def upsert_run(
         self,
@@ -513,6 +615,28 @@ class RunStore:
                 order by updated_at asc, item_id asc
                 """,
                 (modifier,),
+            ).fetchall()
+            claims = [_claim_from_row(row) for row in rows]
+            for claim in claims:
+                db.execute(
+                    """
+                    update claims
+                    set status = 'stale', updated_at = current_timestamp
+                    where item_id = ? and run_id = ? and status = 'active'
+                    """,
+                    (claim.item_id, claim.run_id),
+                )
+        return claims
+
+    def release_active_claims(self) -> list[StoredClaim]:
+        with self._connect() as db:
+            rows = db.execute(
+                """
+                select *
+                from claims
+                where status = 'active'
+                order by updated_at asc, item_id asc
+                """
             ).fetchall()
             claims = [_claim_from_row(row) for row in rows]
             for claim in claims:
@@ -848,6 +972,21 @@ def _needs_input_from_row(row: sqlite3.Row) -> StoredNeedsInput:
         resolved_at=row["resolved_at"],
         answer=row["answer"],
         answer_comment_id=row["answer_comment_id"],
+    )
+
+
+def _workspace_from_row(row: sqlite3.Row) -> StoredWorkspace:
+    return StoredWorkspace(
+        item_id=str(row["item_id"]),
+        root_item_id=row["root_item_id"],
+        branch_name=str(row["branch_name"]),
+        worktree_path=str(row["worktree_path"]),
+        lifecycle_status=str(row["lifecycle_status"]),
+        target_branch=row["target_branch"],
+        merged_at=int(row["merged_at"]) if row["merged_at"] is not None else None,
+        cleaned_at=int(row["cleaned_at"]) if row["cleaned_at"] is not None else None,
+        cleanup_error=row["cleanup_error"],
+        updated_at=str(row["updated_at"]),
     )
 
 
