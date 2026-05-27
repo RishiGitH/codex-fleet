@@ -58,7 +58,7 @@ DEFAULT_CODEX_SETTINGS: dict[str, Any] = {
     "job_timeout_seconds": 1200,
     "workflow_mode": "plan_execute",
     "agent_role": "orchestrator",
-    "target_branch": "main",
+    "target_branch": "",
     "skill_policy": "minimal",
     "subagents_enabled": False,
     "enabled_agent_roles": ["planner", "implementer", "quality_reviewer", "test_reviewer", "delivery_manager"],

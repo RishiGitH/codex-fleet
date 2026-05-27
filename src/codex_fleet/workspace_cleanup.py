@@ -6,6 +6,7 @@ from pathlib import Path
 
 from codex_fleet.config import FleetConfig
 from codex_fleet.factory import default_store_path
+from codex_fleet.git_refs import resolve_target_branch
 from codex_fleet.store import RunStore, StoredWorkspace, TaskMetadata
 
 GENERATED_WORKTREE_PATHS = (
@@ -157,7 +158,10 @@ def _create_root_workspace(
     actions: list[WorkspaceCleanupAction],
 ) -> StoredWorkspace | None:
     root_meta = metadata.get(root_id)
-    target_branch = str((root_meta.settings if root_meta is not None else {}).get("target_branch") or rows[0].target_branch or "main")
+    target_branch = resolve_target_branch(
+        config.repo,
+        (root_meta.settings if root_meta is not None else {}).get("target_branch") or rows[0].target_branch,
+    )
     root_key = _root_key(root_id, rows, metadata)
     branch = str((root_meta.settings if root_meta is not None else {}).get("work_branch") or f"codex-fleet/{root_key}")
     worktree = (config.workspace.root / config.repo.name / root_key).resolve()
