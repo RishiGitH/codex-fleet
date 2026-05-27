@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from codex_fleet.config import FleetConfig
+from codex_fleet.git_refs import branch_exists, resolve_target_branch
 from codex_fleet.models import WorkItem, WorkItemState
 from codex_fleet.store import RunStore, StoredWorkspace, TaskMetadata
 from codex_fleet.tracker import Tracker
@@ -173,10 +174,10 @@ def _worktree(metadata: TaskMetadata | None, latest: object | None, workspace: S
 
 def _target_branch(config: FleetConfig, metadata: TaskMetadata | None, workspace: StoredWorkspace | None) -> str:
     if workspace is not None and workspace.target_branch:
-        return str(workspace.target_branch).strip()
+        return resolve_target_branch(config.repo, workspace.target_branch)
     settings = metadata.settings if metadata is not None else {}
     value = settings.get("target_branch") if isinstance(settings, dict) else None
-    return str(value or config.delivery.target_branch or "main").strip()
+    return resolve_target_branch(config.repo, value or config.delivery.target_branch)
 
 
 def _repair_blocker(plan: WorkspaceCleanupPlan) -> str | None:
@@ -217,7 +218,7 @@ def _rollback_target(config: FleetConfig, original_head: str) -> subprocess.Comp
 
 
 def _branch_exists(repo: Path, branch: str) -> bool:
-    return _run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", branch]).returncode == 0
+    return branch_exists(repo, branch)
 
 
 def _main_worktree_status(config: FleetConfig) -> subprocess.CompletedProcess[str]:
